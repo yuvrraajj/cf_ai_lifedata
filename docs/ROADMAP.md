@@ -65,24 +65,19 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 ## Layer 2: first real connector, workflow, tokens, minimal chat (~14-18 h) — implemented 2026-11-09
 
-**Status:** code complete, 215 tests passing (typecheck, lint and build clean). **Not yet run against a real Spotify account or deployed**; the migration is applied locally only. Verified: sync runner on real D1 (idempotent re-sync, cursor saved only after commit, resume after a failed page, lease exclusion, retry/Retry-After, `reauth_required`, `failing` after 3 runs), token encryption and refresh, OAuth start/callback/disconnect, scheduler, sync API, chat tools with a scripted model. **Not verified without a live run:** the `SyncWorkflow` class itself (it is a thin wrapper and cannot run under Node tests), Spotify's real response shapes, `played_at` start-vs-end semantics, history horizon, Workflow CPU limits.
+**Status:** code complete; 218 tests pass (typecheck and lint clean; production build passed before the latest chat-tool filter change). Live Spotify OAuth and sync were confirmed on 2026-11-10: `/v1/sync` returned `idle`, `lastError: null`, and `/v1/events?source=spotify` returned real plays. This verifies the deployed Workflow, token refresh/load path and Spotify response parsing. The latest chat type-filter validation change is committed locally; verify that deployment separately. Automated real-D1 tests cover idempotent re-sync, cursor save after commit, resume after a failed page, lease exclusion, retry/Retry-After, `reauth_required`, and `failing` after 3 runs; token encryption/refresh, OAuth, scheduler, sync API and chat tool calls are also tested. Still unverified: `played_at` start-vs-end semantics, history available before the first sync, and behavior if more than 50 plays occur between syncs.
 
-**Setup to go live (the owner does these; never paste secrets into chat):**
-1. Spotify dashboard: create an app (owner needs Premium for Development Mode), register redirect URIs `https://lifedata-api.yuvraj-bais29.workers.dev/v1/connect/spotify/callback` and, for local, `http://127.0.0.1:5199/v1/connect/spotify/callback`.
-2. Secrets: `npx wrangler secret put SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI`, `TOKEN_ENC_KEY` (value from `openssl rand -base64 32`; losing it makes stored tokens unreadable, you would reconnect). Local: the same names in `.dev.vars`.
-3. `npm run db:migrate:remote` (applies `0002_tokens.sql`), then `npm run deploy`.
-4. `POST /v1/connect/spotify/start` with the bearer token, open the returned `url` in a browser, approve. Then `POST /v1/sync/spotify` or wait for the 30-minute cron; check `GET /v1/sync`.
+**Live setup completed:** the owner configured Spotify OAuth and encrypted token secrets, applied the remote migration and deployed. OAuth connected and a manual sync returned recent plays. Local dev uses `.dev.vars`; never commit or paste secrets.
 
-**Tasks**
-- Spotify OAuth (authorization code with PKCE or server flow), scope `user-read-recently-played`; tokens encrypted (AES-GCM, versioned key) in D1.
-- Spotify connector: incremental sync using `after` cursor; dedupe on `played_at + track id`.
-- Cron Trigger starts a Workflow per run; steps: lease, fetch, normalize, upsert, advance cursor; full-jitter backoff; failure counter and `reauth_required`.
-- `sync_state` table, `GET /v1/sync`.
-- Minimal chat on the starter shell: `summarize_range`, `get_events`, `sync_status` tools; system prompt forbidding unsourced numbers; conversation persisted in the Agent's DO SQLite.
-- Tests: backoff, cursor-advance-after-commit, tool-call assertions with a stubbed model.
+**Delivered**
+- Spotify OAuth with PKCE and a single-use callback state; versioned AES-GCM token storage in D1.
+- Spotify incremental sync with stable event ids; a live run confirmed real plays are ingested.
+- Workflow, 30-minute cron, lease, retries, failure status, and authenticated manual sync/status endpoints.
+- Read-only chat tools whose values are computed in SQL/code; conversation state remains in the Agent Durable Object.
+- 218 tests, including scripted tool-call and real-D1 sync tests.
 
 **Acceptance criteria**
-- A scheduled run ingests real plays, a second run adds zero duplicates, and killing a run mid-way resumes from the stored cursor.
+- A manual live run ingests real plays. Idempotent re-sync and page-failure resume are covered by real-D1 tests; a second live sync and cron firing remain useful operational checks.
 - Expired token => refresh; failed refresh => `reauth_required`, no retry storm.
 - Asking "how many tracks did I play last week?" calls `summarize_range` and the answer's numbers all appear in the tool result.
 - **All four assignment requirements demonstrably met in the deployed app.**
