@@ -19,6 +19,18 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [
+    { "binding": "RAW_BUCKET", "bucket_name": "lifedata-raw" }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "INGEST_QUEUE", "queue": "lifedata-ingest" }
+    ],
+    "consumers": [
+      { "queue": "lifedata-ingest", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3, "dead_letter_queue": "lifedata-ingest-dlq", "retry_delay": 30 },
+      { "queue": "lifedata-ingest-dlq", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 3 }
+    ]
+  },
   // Cron Trigger starts a sync Workflow per connected source; sync is also startable via POST /v1/sync/:source.
   "triggers": { "crons": ["*/30 * * * *"] },
   "workflows": [

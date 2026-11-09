@@ -94,13 +94,23 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 ## Layer 3: push connector, Queue, R2, backfill, DLQ (~12-15 h)
 
-**Status:** in progress. Implemented: migration `0003_ingest_tokens.sql`, owner-only create/list/revoke endpoints, source-scoped device tokens, and a pure Apple Health normalizer. The owner confirmed Shortcuts exposes Name, Source, Duration, End Date, Start Date, Unit, Value, and Type. No identifier appeared in the listed details, so the normalizer uses a deterministic composite fallback; collisions between otherwise identical samples remain possible. Verified with real-D1 token tests and synthetic normalizer tests, full suite (234 tests), typecheck, lint and build; migration 0003 is applied to local D1 only. Not deployed. Shortcut serialization and end-to-end push remain unverified. Do not put the owner API token in a Shortcut.
+**Status:** implementation in progress; the first async Apple Health path is implemented. It archives raw samples to private R2, stores a `received` batch row, queues a reference-only message, normalizes and upserts in the consumer, tracks DLQ status, and re-enqueues stale batches from cron. Owner-only source-scoped ingest-token management and the normalizer are included. The owner reports Shortcuts exposes Name, Source, Duration, End Date, Start Date, Unit, Value, and Type; ISO 8601 date formatting is available. The listed fields contain no sample identifier, so identical samples may collide under the deterministic fallback ID. Verified with synthetic D1/R2/Queue tests, full suite (240 tests), typecheck, lint and build. Migration 0003 is local only. **Not deployed or tested against a real Shortcut.** Do not put the owner API token in a Shortcut.
 
 **Tasks**
-- Apple Health bridge: inspect one raw Health sample with grouping and fill-missing disabled; confirm the fields and stable identifier exposed by Shortcuts before implementing the normalizer.
-- Apply migration 0003 remotely and deploy before issuing a Shortcut token. `POST /v1/ingest-tokens` creates one; `GET /v1/ingest-tokens` lists metadata; `DELETE /v1/ingest-tokens/:id` revokes it.
-- Ingest path: archive raw to R2 -> `ingest_batches` row -> enqueue -> consumer -> normalize -> upsert -> mark processed. Per-message ack.
-- DLQ consumer and a replay endpoint; reconciler for `received` batches older than N minutes.
+- Apply migration 0003 remotely; create the named R2 bucket and Queues, then deploy. Configure an R2 lifecycle expiry for raw health batches before sending real data.
+- Issue a device token through `POST /v1/ingest-tokens`; keep it in the Shortcut only. `GET /v1/ingest-tokens` lists metadata; `DELETE /v1/ingest-tokens/:id` revokes it.
+- Build the Shortcut Dictionary with `startDate` and `endDate` formatted as ISO 8601; test one sample end to end and verify it becomes an event.
+- Add a replay endpoint for DLQ batches; streaming XML export backfill remains pending.
+
+**Production resource setup (not run):**
+```sh
+npx wrangler d1 migrations apply lifedata --remote
+npx wrangler r2 bucket create lifedata-raw
+npx wrangler r2 bucket lifecycle add lifedata-raw apple-health-raw-expiry owner/apple_health --expire-days 90
+npx wrangler queues create lifedata-ingest
+npx wrangler queues create lifedata-ingest-dlq
+npm run deploy
+```
 - Streaming XML export backfill in bounded chunks.
 
 **Acceptance criteria**

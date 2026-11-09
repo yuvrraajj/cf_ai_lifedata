@@ -133,7 +133,8 @@ All routes require authentication, including `/health`. Owner routes use the own
 | Route | Purpose |
 |---|---|
 | `GET /health` | liveness plus migration version; no data |
-| `POST /v1/ingest/:source` | requires an active device token scoped to `:source`; currently validates canonical events and writes synchronously with `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic). Queue/R2 archival and `202` response are pending. A repeated `batchId` with the same content returns `duplicate: true`; with different content `409` |
+| `POST /v1/ingest/apple_health` | requires an active Apple Health device token and `{batchId?, samples:[{name,source,duration,startDate,endDate,unit,value,type}]}`; archives the raw batch to private R2, records `received` in D1, sends only its reference to Queue, and returns `202`. Max 500 samples and 1 MiB. A repeated `batchId` with matching content is idempotent; different content returns `409` |
+| `POST /v1/ingest/:source` (other sources) | requires an active device token scoped to `:source`; validates canonical events and writes synchronously with `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic) |
 | `POST /v1/ingest-tokens` | owner-authenticated; creates an Apple Health device token and returns its plaintext once |
 | `GET /v1/ingest-tokens` | owner-authenticated; lists token metadata only, never the token or hash |
 | `DELETE /v1/ingest-tokens/:id` | owner-authenticated; revokes the token |
@@ -155,9 +156,9 @@ All routes require authentication, including `/health`. Owner routes use the own
 
 - **Backoff:** full-jitter exponential, `delay = random(0, min(cap, base * 2^attempt))`, honouring `Retry-After` on 429/503. Permanent errors (401 after refresh failure, 400/422 schema errors) are not retried; they set `status=reauth_required` or send the batch to the DLQ.
 - **Workflow steps:** use per-step retry configuration (Workflows documents `retries.limit/delay/backoff`). A native jitter option is not documented, so jitter is applied in code where it matters. Exact config syntax: verify when implementing.
-- **Queue:** `max_retries` default 3, then message goes to the dead-letter queue if configured (without one it is deleted). Retry delay via `msg.retry({ delaySeconds })`, up to 24 h. Messages in a DLQ with no consumer persist 4 days.
+- **Queue:** Apple Health messages carry only owner/source/batch/R2 identifiers, not health values. `max_retries` is 3 with a DLQ consumer that marks the batch `dead`; individual messages are acked or retried with `msg.retry({ delaySeconds: 30 })`. A scheduled reconciler re-enqueues up to 50 `received` batches older than 5 minutes, covering the non-atomic R2/D1/Queue boundary.
 - **At-least-once:** Queues documents at-least-once delivery, so a message may be delivered more than once. Consumers must be idempotent: the unique key makes upserts safe, and `ingest_batches.status` makes batch processing safe to repeat. Ack per message so a failure on message 8 does not replay 1-7 (a thrown error retries the whole batch).
-- **No cross-service atomicity:** R2 write, Queue send, and D1 write are separate. Order is R2 archive, D1 batch row, enqueue; a reconciler re-enqueues `received` batches older than N minutes.
+- **No cross-service atomicity:** R2 write, Queue send, and D1 write are separate. Order is R2 archive, D1 batch row, enqueue; a scheduled reconciler re-enqueues stale `received` batches.
 
 ## Chat agent: tools compute, the LLM narrates
 

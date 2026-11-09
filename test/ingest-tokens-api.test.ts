@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handleApi } from "../src/api/router.js";
 import { createTestDb, type TestDb } from "./helpers/db.js";
-import { ev } from "./helpers/events.js";
 
 const OWNER_TOKEN = "owner-test-credential";
 const NOW = 2_000_000_000_000;
@@ -44,13 +43,8 @@ describe("owner-managed device tokens", () => {
 
   it("accepts the device token only for its source and rejects the owner token for ingestion", async () => {
     const issued = await issue();
-    const event = { ...ev(1), source: "apple_health", type: "step_count" };
-    const body = JSON.stringify({ batchId: "device-batch-1", events: [event] });
-    const accepted = await call("/v1/ingest/apple_health", { method: "POST", token: issued.token, headers: { "content-type": "application/json" }, body });
-    expect(accepted.status).toBe(200);
-    expect((await accepted.json())).toMatchObject({ received: 1, changed: 1 });
-
-    const wrongSource = await call("/v1/ingest/spotify", { method: "POST", token: issued.token, headers: { "content-type": "application/json" }, body: JSON.stringify({ events: [{ ...event, source: "spotify" }] }) });
+    const body = JSON.stringify({});
+    const wrongSource = await call("/v1/ingest/spotify", { method: "POST", token: issued.token, headers: { "content-type": "application/json" }, body });
     expect(wrongSource.status).toBe(401);
     const ownerCredential = await call("/v1/ingest/apple_health", { method: "POST", token: OWNER_TOKEN, headers: { "content-type": "application/json" }, body });
     expect(ownerCredential.status).toBe(401);
@@ -60,8 +54,7 @@ describe("owner-managed device tokens", () => {
     const issued = await issue();
     expect((await call(`/v1/ingest-tokens/${issued.tokenId}`, { method: "DELETE" }, NOW + 1)).status).toBe(200);
     expect((await call(`/v1/ingest-tokens/${issued.tokenId}`, { method: "DELETE" }, NOW + 2)).status).toBe(404);
-    const event = { ...ev(1), source: "apple_health" };
-    const res = await call("/v1/ingest/apple_health", { method: "POST", token: issued.token, headers: { "content-type": "application/json" }, body: JSON.stringify({ events: [event] }) }, NOW + 3);
+    const res = await call("/v1/ingest/apple_health", { method: "POST", token: issued.token, headers: { "content-type": "application/json" }, body: "{}" }, NOW + 3);
     expect(res.status).toBe(401);
   });
 

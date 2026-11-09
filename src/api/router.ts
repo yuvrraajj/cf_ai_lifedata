@@ -2,6 +2,7 @@ import { extractToken, isAuthorized, unauthorized, type AuthEnv } from "../auth.
 import type { FetchFn } from "../connectors/spotify-oauth.js";
 import { authenticateIngestToken } from "../db/ingest-tokens.js";
 import { OWNER_USER_ID } from "../shared.js";
+import { handleAppleHealthIngest, type IngestQueue, type RawArchive } from "./apple-health-ingest.js";
 import {
   handleConnectStatus,
   handleSpotifyCallback,
@@ -16,7 +17,10 @@ import { handleIngest } from "./ingest.js";
 import { handleCreateIngestToken, handleListIngestTokens, handleRevokeIngestToken } from "./ingest-tokens.js";
 import { handleSyncNow, handleSyncStatus, type SyncApiEnv } from "./sync.js";
 
-export type ApiEnv = AuthEnv & ConnectEnv & Partial<Pick<SyncApiEnv, "SYNC">>;
+export type ApiEnv = AuthEnv & ConnectEnv & Partial<Pick<SyncApiEnv, "SYNC">> & {
+  RAW_BUCKET?: RawArchive;
+  INGEST_QUEUE?: IngestQueue;
+};
 
 export interface ApiDeps {
   fetch?: FetchFn;
@@ -52,6 +56,9 @@ export async function handleApi(
     if (!token) return unauthorized();
     const userId = await authenticateIngestToken(env.DB, token, ingest[1] as string, now);
     if (!userId) return unauthorized();
+    if (ingest[1] === "apple_health") {
+      return handleAppleHealthIngest(request, { db: env.DB, archive: env.RAW_BUCKET, queue: env.INGEST_QUEUE, userId, now });
+    }
     return handleIngest(request, env.DB, userId, ingest[1] as string, now);
   }
 

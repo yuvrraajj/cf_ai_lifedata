@@ -16,6 +16,7 @@ export interface AppleHealthSample {
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const clipped = (value: string) => value.slice(0, MAX_LABEL);
+const field = (raw: Record<string, unknown>, snake: string, camel: string): unknown => raw[snake] ?? raw[camel];
 
 function dateMs(value: unknown): number | null {
   if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -47,11 +48,13 @@ function numericValue(value: unknown): number | null {
 export function normalizeAppleHealthSample(raw: unknown): CanonicalEvent[] {
   if (!isObject(raw)) return [];
   const type = sampleType(raw["type"]);
-  const startAt = dateMs(raw["start_date"]);
+  const startDate = field(raw, "start_date", "startDate");
+  const endDate = field(raw, "end_date", "endDate");
+  const startAt = dateMs(startDate);
   if (!type || startAt === null) return [];
 
-  const endAt = raw["end_date"] === null || raw["end_date"] === undefined ? null : dateMs(raw["end_date"]);
-  if (raw["end_date"] !== null && raw["end_date"] !== undefined && (endAt === null || endAt < startAt)) return [];
+  const endAt = endDate === null || endDate === undefined ? null : dateMs(endDate);
+  if (endDate !== null && endDate !== undefined && (endAt === null || endAt < startAt)) return [];
   const value = raw["value"] === null || raw["value"] === undefined ? null : numericValue(raw["value"]);
   if (raw["value"] !== null && raw["value"] !== undefined && value === null) return [];
   const unit = typeof raw["unit"] === "string" && raw["unit"].length > 0 && raw["unit"].length <= 32 ? raw["unit"] : null;

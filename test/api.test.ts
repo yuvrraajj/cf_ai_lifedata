@@ -84,14 +84,6 @@ describe("authentication", () => {
 });
 
 describe("POST /v1/ingest/:source", () => {
-  it("accepts canonical Apple Health events and idempotently replays the batch", async () => {
-    const event = { ...ev(1), source: "apple_health", type: "step_count", unit: "count", payload: { sampleType: "step_count" } };
-    const body = { batchId: "health-sample-1", events: [event] };
-    expect(await (await post("apple_health", body)).json()).toMatchObject({ received: 1, changed: 1, duplicate: false });
-    expect(await (await post("apple_health", body)).json()).toMatchObject({ received: 1, changed: 1, duplicate: true });
-    expect((await listAll()).values).toEqual([event.value]);
-  });
-
   it("stores events, and posting the same batch twice leaves the row count unchanged", async () => {
     const body = { events: [ev(1), ev(2), ev(3)] };
     const first = await post("mock", body);

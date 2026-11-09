@@ -8,6 +8,9 @@ import { withDedupedStream } from "./ai/dedupe";
 import { createTools, systemPrompt } from "./ai/tools";
 import { OWNER_USER_ID } from "./shared";
 import { startScheduledSyncs } from "./sync/schedule";
+import { processDeadLetter, processIngestMessage } from "./queues/ingest";
+import type { IngestMessage } from "./queues/types";
+import { reconcilePendingBatches } from "./queues/reconcile";
 
 export { SyncWorkflow } from "./sync/workflow";
 
@@ -62,6 +65,22 @@ export default {
   // Cron Trigger: start one sync Workflow per connected source. Logs ids and counts only.
   async scheduled(controller: ScheduledController, env: AppEnv) {
     const r = await startScheduledSyncs(env.DB, env.SYNC, controller.scheduledTime);
-    console.log(JSON.stringify({ event: "scheduled_sync", started: r.started.length, duplicates: r.duplicates.length, failed: r.failed.length }));
+    const queued = await reconcilePendingBatches(env.DB, env.INGEST_QUEUE, controller.scheduledTime);
+    console.log(JSON.stringify({
+      event: "scheduled_sync",
+      started: r.started.length,
+      duplicates: r.duplicates.length,
+      failed: r.failed.length,
+      batchesExamined: queued.examined,
+      batchesRequeued: queued.enqueued,
+      batchRequeueFailures: queued.failed,
+    }));
+  },
+
+  async queue(batch, env: AppEnv) {
+    for (const message of batch.messages) {
+      if (batch.queue === "lifedata-ingest-dlq") await processDeadLetter(message, env.DB);
+      else await processIngestMessage(message, { db: env.DB, archive: env.RAW_BUCKET, now: Date.now });
+    }
   }
-} satisfies ExportedHandler<AppEnv>;
+} satisfies ExportedHandler<AppEnv, IngestMessage>;
