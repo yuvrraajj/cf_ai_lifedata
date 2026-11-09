@@ -128,12 +128,15 @@ Idempotency lives in the primary key (see ADR 0004): `INSERT ... ON CONFLICT (us
 
 ## API outline
 
-All routes require the owner bearer token, including `/health`, with one deliberate exception: `GET /v1/connect/spotify/callback` is a browser redirect from Spotify and cannot carry a header. It is authenticated by a single-use, 10-minute `state` issued to an authenticated `/start` call (ADR 0008); it never echoes request values and saves nothing without a valid state.
+All routes require authentication, including `/health`. Owner routes use the owner bearer token. `POST /v1/ingest/:source` instead requires a source-scoped device bearer token; owner credentials are not accepted for ingestion. One deliberate exception is `GET /v1/connect/spotify/callback`: a browser redirect cannot carry a header, so it is authenticated by a single-use, 10-minute `state` issued to an authenticated `/start` call (ADR 0008); it never echoes request values and saves nothing without a valid state.
 
 | Route | Purpose |
 |---|---|
 | `GET /health` | liveness plus migration version; no data |
-| `POST /v1/ingest/:source` | push batch; Layer 1 accepts canonical events synchronously and returns `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic). From Layer 3 it returns `202` after archiving and enqueueing. A repeated `batchId` with the same content returns `duplicate: true`; with different content `409` |
+| `POST /v1/ingest/:source` | requires an active device token scoped to `:source`; currently validates canonical events and writes synchronously with `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic). Queue/R2 archival and `202` response are pending. A repeated `batchId` with the same content returns `duplicate: true`; with different content `409` |
+| `POST /v1/ingest-tokens` | owner-authenticated; creates an Apple Health device token and returns its plaintext once |
+| `GET /v1/ingest-tokens` | owner-authenticated; lists token metadata only, never the token or hash |
+| `DELETE /v1/ingest-tokens/:id` | owner-authenticated; revokes the token |
 | `GET /v1/events` | filters: `from` (inclusive), `to` (exclusive), `source`, `type`, `limit` (max 200), `cursor`; epoch-ms integers; unknown parameters are rejected |
 | `GET /v1/sync` | per-source status for connected sources: status, last success, last error code, consecutive failures, `running` |
 | `POST /v1/sync/:source` | starts a sync Workflow instance and returns `202 {started, instanceId}`; the lease prevents overlap with the cron run |
@@ -243,7 +246,7 @@ Free tier (Workers Free: 100k requests/day, 10 ms CPU/request, 50 subrequests/in
 
 ## Security model
 
-- Every endpoint authenticated. Ingest uses a dedicated per-device bearer token (stored as SHA-256 hash, shown once, revocable); the API/chat uses a separate owner credential. Compare with constant-time equality. Rotate on suspicion.
+- Every endpoint authenticated. Ingest uses a source-scoped per-device bearer token (SHA-256 hash only in D1, shown once, revocable); owner API/chat credentials cannot ingest. Owner credentials use constant-time digest comparison; device credentials are matched by their full SHA-256 hash. Rotate/revoke on suspicion.
 - **Known limitation (Layer 0):** browsers cannot set headers on a WebSocket upgrade, so the chat UI sends the owner token as a `token` query parameter. URLs can appear in logs and proxies; treat the token as exposed to those, rotate it if logs are shared, and replace it with a short-lived signed ticket or cookie before any multi-user use. REST clients use the `Authorization` header.
 - OAuth tokens encrypted at rest (AES-GCM, versioned key); least-privilege scopes: Spotify `user-read-recently-played`, Calendar `calendar.events.readonly`.
 - Never log payloads, tokens, prompts or provider error bodies. Structured logs carry ids, counts, durations, status codes only.

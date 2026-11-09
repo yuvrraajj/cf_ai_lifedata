@@ -94,8 +94,11 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 ## Layer 3: push connector, Queue, R2, backfill, DLQ (~12-15 h)
 
+**Status:** in progress. The first security foundation is implemented locally: migration `0003_ingest_tokens.sql`, owner-only create/list/revoke endpoints, and source-scoped device tokens for ingestion. The plaintext is returned once and only its SHA-256 hash is stored. Verified with real-D1 tests, full suite (228 tests), typecheck, lint and build; migration 0003 is applied to local D1 only. Not deployed. The Shortcuts `Find Health Samples` action is available on the owner's phone; raw sample field mapping is still pending. Do not put the owner API token in a Shortcut.
+
 **Tasks**
-- Apple Health bridge: first prove one HealthKit sample type can be POSTed from a Shortcut (UNVERIFIED), else a minimal bridge app.
+- Apple Health bridge: inspect one raw Health sample with grouping and fill-missing disabled; confirm the fields and stable identifier exposed by Shortcuts before implementing the normalizer.
+- Apply migration 0003 remotely and deploy before issuing a Shortcut token. `POST /v1/ingest-tokens` creates one; `GET /v1/ingest-tokens` lists metadata; `DELETE /v1/ingest-tokens/:id` revokes it.
 - Ingest path: archive raw to R2 -> `ingest_batches` row -> enqueue -> consumer -> normalize -> upsert -> mark processed. Per-message ack.
 - DLQ consumer and a replay endpoint; reconciler for `received` batches older than N minutes.
 - Streaming XML export backfill in bounded chunks.

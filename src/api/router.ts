@@ -1,5 +1,6 @@
-import { isAuthorized, unauthorized, type AuthEnv } from "../auth.js";
+import { extractToken, isAuthorized, unauthorized, type AuthEnv } from "../auth.js";
 import type { FetchFn } from "../connectors/spotify-oauth.js";
+import { authenticateIngestToken } from "../db/ingest-tokens.js";
 import { OWNER_USER_ID } from "../shared.js";
 import {
   handleConnectStatus,
@@ -12,6 +13,7 @@ import { handleListEvents } from "./events.js";
 import { handleHealth } from "./health.js";
 import { apiError } from "./http.js";
 import { handleIngest } from "./ingest.js";
+import { handleCreateIngestToken, handleListIngestTokens, handleRevokeIngestToken } from "./ingest-tokens.js";
 import { handleSyncNow, handleSyncStatus, type SyncApiEnv } from "./sync.js";
 
 export type ApiEnv = AuthEnv & ConnectEnv & Partial<Pick<SyncApiEnv, "SYNC">>;
@@ -21,6 +23,7 @@ export interface ApiDeps {
 }
 
 const INGEST = /^\/v1\/ingest\/([a-z_]{1,32})$/;
+const INGEST_TOKEN = /^\/v1\/ingest-tokens\/([A-Za-z0-9_-]{1,64})$/;
 const SYNC_NOW = /^\/v1\/sync\/([a-z_]{1,32})$/;
 const CALLBACK = "/v1/connect/spotify/callback";
 
@@ -39,17 +42,25 @@ export async function handleApi(
   // so it is authenticated by the single-use state issued to an authenticated /start call.
   if (pathname === CALLBACK) return handleSpotifyCallback(request, env, now, deps.fetch);
 
+  const ingest = INGEST.exec(pathname);
+  if (ingest) {
+    if (request.method !== "POST") {
+      if (!(await isAuthorized(request, env))) return unauthorized();
+      return apiError(405, "method_not_allowed");
+    }
+    const token = extractToken(request);
+    if (!token) return unauthorized();
+    const userId = await authenticateIngestToken(env.DB, token, ingest[1] as string, now);
+    if (!userId) return unauthorized();
+    return handleIngest(request, env.DB, userId, ingest[1] as string, now);
+  }
+
   // Authenticate before routing so unknown paths do not reveal what exists.
   if (!(await isAuthorized(request, env))) return unauthorized();
   // The user id is derived here from the credential, never from the request.
   const userId = OWNER_USER_ID;
   const secret = env.API_TOKEN as string;
 
-  const ingest = INGEST.exec(pathname);
-  if (ingest) {
-    if (request.method !== "POST") return apiError(405, "method_not_allowed");
-    return handleIngest(request, env.DB, userId, ingest[1] as string, now);
-  }
   const syncNow = SYNC_NOW.exec(pathname);
   if (syncNow) {
     if (request.method !== "POST") return apiError(405, "method_not_allowed");
@@ -71,7 +82,18 @@ export async function handleApi(
     case "/v1/connect/spotify":
       if (request.method !== "DELETE") return apiError(405, "method_not_allowed");
       return handleSpotifyDisconnect(request, env, userId);
+    case "/v1/ingest-tokens":
+      if (request.method === "GET") return handleListIngestTokens(env, userId);
+      if (request.method === "POST") return handleCreateIngestToken(request, env, userId, now);
+      return apiError(405, "method_not_allowed");
     default:
+      {
+        const tokenMatch = INGEST_TOKEN.exec(pathname);
+        if (tokenMatch) {
+          if (request.method !== "DELETE") return apiError(405, "method_not_allowed");
+          return handleRevokeIngestToken(env, userId, tokenMatch[1] as string, now);
+        }
+      }
       return apiError(404, "not_found");
   }
 }

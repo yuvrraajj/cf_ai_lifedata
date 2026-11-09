@@ -1,15 +1,24 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { handleApi } from "../src/api/router.js";
 import { MAX_EVENTS_PER_BATCH } from "../src/core/ingest.js";
+import { createIngestToken } from "../src/db/ingest-tokens.js";
 import { createTestDb, type TestDb } from "./helpers/db.js";
 import { ev } from "./helpers/events.js";
 
 const TOKEN = "synthetic-test-token";
+const DEVICE_TOKENS: Record<string, string> = {
+  apple_health: "synthetic-apple-health-device-token",
+  hevy: "synthetic-hevy-device-token",
+  mock: "synthetic-mock-device-token",
+};
 const NOW = 2_000_000_000_000;
 let t: TestDb;
 
 beforeAll(async () => {
   t = await createTestDb();
+  for (const [source, token] of Object.entries(DEVICE_TOKENS)) {
+    await createIngestToken(t.db, "owner", `test-${source}`, source as "apple_health" | "hevy" | "mock", token, "synthetic test", NOW);
+  }
 });
 afterAll(async () => {
   await t.dispose();
@@ -20,9 +29,11 @@ beforeEach(async () => {
 });
 
 function call(path: string, init: RequestInit & { auth?: string | null } = {}, now = NOW) {
-  const { auth = `Bearer ${TOKEN}`, ...rest } = init;
+  const { auth, ...rest } = init;
   const headers = new Headers(rest.headers);
-  if (auth) headers.set("authorization", auth);
+  const source = /^\/v1\/ingest\/([a-z_]{1,32})$/.exec(path)?.[1];
+  const credential = auth === undefined ? (source && DEVICE_TOKENS[source] ? `Bearer ${DEVICE_TOKENS[source]}` : `Bearer ${TOKEN}`) : auth;
+  if (credential) headers.set("authorization", credential);
   return handleApi(new Request(`https://example.test${path}`, { ...rest, headers }), { API_TOKEN: TOKEN, DB: t.db }, now) as Promise<Response>;
 }
 
@@ -64,7 +75,7 @@ describe("authentication", () => {
   it("returns 404 and 405 only after authentication", async () => {
     expect((await call("/v1/nope")).status).toBe(404);
     expect((await call("/v1/events", { method: "POST" })).status).toBe(405);
-    expect((await call("/v1/ingest/mock")).status).toBe(405);
+    expect((await call("/v1/ingest/mock", { auth: `Bearer ${TOKEN}` })).status).toBe(405);
   });
 
   it("leaves non-API paths to the caller", async () => {
@@ -125,7 +136,7 @@ describe("POST /v1/ingest/:source", () => {
   });
 
   it.each([
-    ["unknown source", "nope", { events: [ev(1)] }, 404],
+    ["unknown source", "nope", { events: [ev(1)] }, 401],
     ["no events", "mock", { events: [] }, 422],
     ["too many events", "mock", { events: Array.from({ length: MAX_EVENTS_PER_BATCH + 1 }, (_, i) => ev(i)) }, 422],
     ["bad batchId", "mock", { batchId: "has space", events: [ev(1)] }, 422],
