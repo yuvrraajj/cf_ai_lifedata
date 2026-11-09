@@ -30,7 +30,8 @@ export class SpotifyConnector implements Connector<SpotifyPlay> {
   private readonly now: () => number;
 
   constructor(private readonly deps: SpotifyConnectorDeps) {
-    this.f = deps.fetch ?? fetch;
+    // Workers throws "Illegal invocation" if the global fetch is called as a method of another object.
+    this.f = deps.fetch ?? ((input, init) => fetch(input, init));
     this.now = deps.now ?? Date.now;
   }
 
@@ -103,7 +104,9 @@ export class SpotifyConnector implements Connector<SpotifyPlay> {
       let res: Response;
       try {
         res = await this.f(url, { headers: { authorization: `Bearer ${token}` } });
-      } catch {
+      } catch (e) {
+        // Error name only: messages can carry URLs or provider text.
+        console.warn(JSON.stringify({ event: "spotify_fetch_failed", error: e instanceof Error ? e.name : "unknown" }));
         throw new ConnectorError("spotify unreachable", true, undefined, "network_error");
       }
       // One forced refresh covers a token revoked or expired between our check and the call.

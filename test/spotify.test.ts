@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SpotifyConnector } from "../src/connectors/spotify.js";
 import { validateEvent } from "../src/core/event.js";
 import { ConnectorError } from "../src/connectors/types.js";
@@ -128,6 +128,21 @@ describe("incrementalSync", () => {
 });
 
 describe("error handling", () => {
+  it("calls the global fetch without a receiver, as Workers requires", async () => {
+    const stub = vi.fn(function (this: unknown) {
+      if (this !== undefined) throw new TypeError("Illegal invocation");
+      return Promise.resolve(jsonResponse(recentlyPlayed([play(1)], "1")));
+    });
+    vi.stubGlobal("fetch", stub);
+    try {
+      const page = await new SpotifyConnector({ getAccessToken: async () => "tok" }).incrementalSync(ctx, null);
+      expect(page.items).toHaveLength(1);
+      expect(stub).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("forces one token refresh on 401, then succeeds", async () => {
     const forced: boolean[] = [];
     const f = fakeFetch([new Response("", { status: 401 }), jsonResponse(recentlyPlayed([play(1)], "1"))]);
