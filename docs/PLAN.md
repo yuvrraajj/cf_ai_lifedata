@@ -128,15 +128,19 @@ Idempotency lives in the primary key (see ADR 0004): `INSERT ... ON CONFLICT (us
 
 ## API outline
 
-All routes require auth, including `/health`.
+All routes require the owner bearer token, including `/health`, with one deliberate exception: `GET /v1/connect/spotify/callback` is a browser redirect from Spotify and cannot carry a header. It is authenticated by a single-use, 10-minute `state` issued to an authenticated `/start` call (ADR 0008); it never echoes request values and saves nothing without a valid state.
 
 | Route | Purpose |
 |---|---|
 | `GET /health` | liveness plus migration version; no data |
 | `POST /v1/ingest/:source` | push batch; Layer 1 accepts canonical events synchronously and returns `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic). From Layer 3 it returns `202` after archiving and enqueueing. A repeated `batchId` with the same content returns `duplicate: true`; with different content `409` |
 | `GET /v1/events` | filters: `from` (inclusive), `to` (exclusive), `source`, `type`, `limit` (max 200), `cursor`; epoch-ms integers; unknown parameters are rejected |
-| `GET /v1/sync` | per-source status: cursor age, last success, last error, failures |
-| `POST /v1/sync/:source` | trigger a sync run (lease prevents overlap) |
+| `GET /v1/sync` | per-source status for connected sources: status, last success, last error code, consecutive failures, `running` |
+| `POST /v1/sync/:source` | starts a sync Workflow instance and returns `202 {started, instanceId}`; the lease prevents overlap with the cron run |
+| `GET /v1/connect` | per source: configured, connected, sync status; no secrets |
+| `POST /v1/connect/spotify/start` | creates PKCE verifier and single-use state, returns the Spotify authorize URL (`503 not_configured` names missing settings, never values) |
+| `GET /v1/connect/spotify/callback` | state-authenticated (see above); exchanges the code, stores encrypted tokens, clears `reauth_required` |
+| `DELETE /v1/connect/spotify[?purge=true]` | deletes tokens and sync state; `purge=true` also deletes that user's Spotify events |
 | `GET /v1/rollups` | daily aggregates with `computed_at` |
 | `POST /v1/export`, `GET /v1/export/:id` | async export job, short-lived private download |
 | `DELETE /v1/data` | delete-all job (requires confirmation token) |
@@ -154,7 +158,7 @@ All routes require auth, including `/health`.
 
 ## Chat agent: tools compute, the LLM narrates
 
-- Tools are typed, read-only in v1: `get_events`, `summarize_range` (count/sum/avg/min/max by source/type/day), `compare_ranges`, `correlate(metric_a, metric_b, window)`, `sync_status`. Each runs SQL or code and returns structured JSON including its inputs and `computed_at`.
+- Tools are typed and read-only. Implemented in Layer 2: `summarize_range` (count, sum, hours, distinct tracks by source/type), `top_artists`, `latest_events` (max 25), `sync_status`. Planned: `compare_ranges`, `correlate(metric_a, metric_b, window)`. Each runs SQL or code and returns structured JSON that echoes the UTC range it used; unit conversions (seconds to hours) are done in code so the model never converts. Tools take no user id: it is fixed server-side.
 - The system prompt forbids stating numbers not present in tool output. The model never does arithmetic that matters; ratios, trends and correlations are computed in code.
 - Mutating tools (Layer 4: delete range, re-run backfill, delete-all) set `needsApproval` in the Agents SDK tool definition. The approval is only UI-level, so the server re-authorizes and re-validates on execution; a client that skips the UI cannot mutate.
 - Calendar event text and track names are untrusted input: tools return minimal fields, and tool output is data, not instructions (prompt-injection mitigation).
@@ -285,4 +289,4 @@ Cloudflare (read 2026-11-09): D1 limits and pricing; Queues delivery guarantees,
 
 ## Provider policy note: Spotify
 
-Spotify's current Developer Policy (effective 2025-05-15) prohibits analyzing Spotify Content to create derived listening metrics and using it to train or feed AI models, restricts long-term storage of Spotify Content, and requires deleting data on disconnect. This project stores Spotify plays, aggregates them, and lets an LLM narrate them. The owner has explicitly decided to build the connector anyway for personal use. That decision is recorded here and in RISKS; it is not a claim that the use is permitted. Mitigations kept in the design: official OAuth and API only, no quota circumvention, minimal scope, Spotify rows isolated by `source` so they can be purged, `DELETE` on disconnect honoured, mock connector as fallback.
+Spotify's current Developer Policy (effective 2025-05-15) prohibits analyzing Spotify Content to create derived listening metrics and using it to train or feed AI models, restricts long-term storage of Spotify Content, and requires deleting data on disconnect. This project stores Spotify plays, aggregates them, and lets an LLM narrate them. The owner has explicitly decided to build the connector anyway for personal use. That decision is recorded here and in RISKS; it is not a claim that the use is permitted. Mitigations kept in the design: official OAuth and API only, no quota circumvention, minimal scope, Spotify rows isolated by `source` so they can be purged, mock connector as fallback. **Disconnect deviates from the policy by default:** `DELETE /v1/connect/spotify` removes tokens and sync state but keeps stored plays unless `?purge=true` is passed. Spotify has no token-revocation endpoint, so the grant itself is removed by the owner at spotify.com/account/apps.

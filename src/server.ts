@@ -5,16 +5,14 @@ import { convertToModelMessages, pruneMessages, stepCountIs, streamText } from "
 import { authorizeAgentRoute, type AuthEnv } from "./auth";
 import { handleApi } from "./api/router";
 import { withDedupedStream } from "./ai/dedupe";
+import { createTools, systemPrompt } from "./ai/tools";
+import { OWNER_USER_ID } from "./shared";
 import { startScheduledSyncs } from "./sync/schedule";
 
 export { SyncWorkflow } from "./sync/workflow";
 
 // Free-tier friendly and function-calling capable (Workers AI model page, verified 2026-11-09).
 export const CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
-
-const SYSTEM_PROMPT = `You are the assistant for a personal life-data app.
-You currently have no tools and no access to the user's data. Do not state, estimate or invent any personal figures, counts, dates or trends. If asked about their data, say it is not connected yet.
-When tools are added later, every number you state must come from a tool result; never calculate numbers yourself.`;
 
 type AppEnv = Env & AuthEnv;
 
@@ -26,9 +24,12 @@ export class ChatAgent extends AIChatAgent<Env> {
     // The wrapper fixes tokens being streamed twice; see src/ai/dedupe.ts.
     const workersai = createWorkersAI({ binding: withDedupedStream(this.env.AI) });
 
+    const now = Date.now();
     const result = streamText({
       model: workersai(CHAT_MODEL, { sessionAffinity: this.sessionAffinity }),
-      system: SYSTEM_PROMPT,
+      system: systemPrompt(now),
+      // Read-only tools; the user id is fixed here on the server, never chosen by the model.
+      tools: createTools({ db: this.env.DB, userId: OWNER_USER_ID, now: () => now }),
       messages: pruneMessages({
         messages: await convertToModelMessages(this.messages),
         toolCalls: "before-last-2-messages",

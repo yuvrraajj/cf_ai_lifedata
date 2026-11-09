@@ -63,7 +63,15 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 ---
 
-## Layer 2: first real connector, workflow, tokens, minimal chat (~14-18 h)
+## Layer 2: first real connector, workflow, tokens, minimal chat (~14-18 h) — implemented 2026-11-09
+
+**Status:** code complete, 215 tests passing (typecheck, lint and build clean). **Not yet run against a real Spotify account or deployed**; the migration is applied locally only. Verified: sync runner on real D1 (idempotent re-sync, cursor saved only after commit, resume after a failed page, lease exclusion, retry/Retry-After, `reauth_required`, `failing` after 3 runs), token encryption and refresh, OAuth start/callback/disconnect, scheduler, sync API, chat tools with a scripted model. **Not verified without a live run:** the `SyncWorkflow` class itself (it is a thin wrapper and cannot run under Node tests), Spotify's real response shapes, `played_at` start-vs-end semantics, history horizon, Workflow CPU limits.
+
+**Setup to go live (the owner does these; never paste secrets into chat):**
+1. Spotify dashboard: create an app (owner needs Premium for Development Mode), register redirect URIs `https://lifedata-api.yuvraj-bais29.workers.dev/v1/connect/spotify/callback` and, for local, `http://127.0.0.1:5199/v1/connect/spotify/callback`.
+2. Secrets: `npx wrangler secret put SPOTIFY_CLIENT_ID`, `SPOTIFY_REDIRECT_URI`, `TOKEN_ENC_KEY` (value from `openssl rand -base64 32`; losing it makes stored tokens unreadable, you would reconnect). Local: the same names in `.dev.vars`.
+3. `npm run db:migrate:remote` (applies `0002_tokens.sql`), then `npm run deploy`.
+4. `POST /v1/connect/spotify/start` with the bearer token, open the returned `url` in a browser, approve. Then `POST /v1/sync/spotify` or wait for the 30-minute cron; check `GET /v1/sync`.
 
 **Tasks**
 - Spotify OAuth (authorization code with PKCE or server flow), scope `user-read-recently-played`; tokens encrypted (AES-GCM, versioned key) in D1.
