@@ -1,2 +1,9 @@
 # Copy to .dev.vars (gitignored) for local development. Never commit real values.
 API_TOKEN=local-dev-only-change-me
+
+# Spotify (Layer 2). Create an app at the Spotify developer dashboard; the owner needs Premium for Development Mode.
+# The redirect URI must be registered there exactly: https, or http://127.0.0.1 for local.
+SPOTIFY_CLIENT_ID=
+SPOTIFY_REDIRECT_URI=http://127.0.0.1:5199/v1/connect/spotify/callback
+# 32 random bytes, base64: openssl rand -base64 32
+TOKEN_ENC_KEY=

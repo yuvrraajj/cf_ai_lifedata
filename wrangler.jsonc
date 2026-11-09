@@ -19,6 +19,15 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Cron Trigger starts a sync Workflow per connected source; sync is also startable via POST /v1/sync/:source.
+  "triggers": { "crons": ["*/30 * * * *"] },
+  "workflows": [
+    {
+      "name": "lifedata-sync",
+      "binding": "SYNC",
+      "class_name": "SyncWorkflow"
+    }
+  ],
   "durable_objects": {
     "bindings": [
       {

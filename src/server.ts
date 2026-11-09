@@ -5,6 +5,9 @@ import { convertToModelMessages, pruneMessages, stepCountIs, streamText } from "
 import { authorizeAgentRoute, type AuthEnv } from "./auth";
 import { handleApi } from "./api/router";
 import { withDedupedStream } from "./ai/dedupe";
+import { startScheduledSyncs } from "./sync/schedule";
+
+export { SyncWorkflow } from "./sync/workflow";
 
 // Free-tier friendly and function-calling capable (Workers AI model page, verified 2026-11-09).
 export const CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -53,5 +56,11 @@ export default {
         onBeforeRequest: guard
       })) || new Response("Not found", { status: 404 })
     );
+  },
+
+  // Cron Trigger: start one sync Workflow per connected source. Logs ids and counts only.
+  async scheduled(controller: ScheduledController, env: AppEnv) {
+    const r = await startScheduledSyncs(env.DB, env.SYNC, controller.scheduledTime);
+    console.log(JSON.stringify({ event: "scheduled_sync", started: r.started.length, duplicates: r.duplicates.length, failed: r.failed.length }));
   }
 } satisfies ExportedHandler<AppEnv>;

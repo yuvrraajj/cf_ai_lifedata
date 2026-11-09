@@ -12,14 +12,16 @@ import { handleListEvents } from "./events.js";
 import { handleHealth } from "./health.js";
 import { apiError } from "./http.js";
 import { handleIngest } from "./ingest.js";
+import { handleSyncNow, handleSyncStatus, type SyncApiEnv } from "./sync.js";
 
-export type ApiEnv = AuthEnv & ConnectEnv;
+export type ApiEnv = AuthEnv & ConnectEnv & Partial<Pick<SyncApiEnv, "SYNC">>;
 
 export interface ApiDeps {
   fetch?: FetchFn;
 }
 
 const INGEST = /^\/v1\/ingest\/([a-z_]{1,32})$/;
+const SYNC_NOW = /^\/v1\/sync\/([a-z_]{1,32})$/;
 const CALLBACK = "/v1/connect/spotify/callback";
 
 /** Returns null for paths this router does not own, so the caller can fall through to the agents. */
@@ -48,7 +50,15 @@ export async function handleApi(
     if (request.method !== "POST") return apiError(405, "method_not_allowed");
     return handleIngest(request, env.DB, userId, ingest[1] as string, now);
   }
+  const syncNow = SYNC_NOW.exec(pathname);
+  if (syncNow) {
+    if (request.method !== "POST") return apiError(405, "method_not_allowed");
+    return handleSyncNow(env, userId, syncNow[1] as string);
+  }
   switch (pathname) {
+    case "/v1/sync":
+      if (request.method !== "GET") return apiError(405, "method_not_allowed");
+      return handleSyncStatus(env, userId, now);
     case "/v1/events":
       if (request.method !== "GET") return apiError(405, "method_not_allowed");
       return handleListEvents(request, env.DB, userId, secret, now);
