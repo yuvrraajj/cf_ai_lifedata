@@ -15,7 +15,7 @@ Option 3 with a layer of option 2: `PRIMARY KEY (user_id, source, external_id)`;
 
 ## Consequences
 - Safe under any retry, redelivery, overlap or replay: the last write for a key wins; identical writes are no-ops.
-- Source ids must be genuinely stable; where a source lacks one (Apple Health via Shortcuts, UNVERIFIED), a deterministic hash of (type, start, end, value) is used, and corrections to a sample then look like a new event; documented tradeoff.
+- Source ids must be genuinely stable; where a source lacks one (Apple Health via Shortcuts, no identifier appeared in the owner's inspected detail list), a deterministic composite of (type, start, end, value, unit, source) is used. Identical samples can collide and corrections can look like new events; this remains a documented tradeoff until the actual output is confirmed.
 - Rollups must be recomputed from events, not incremented, so a redelivered event cannot double count (PLAN: rollups).
 - Index writes count as D1 rows written, so no-op upserts that avoid rewriting rows save write budget.
 - Tenant isolation is built in: `user_id` leads the key.

@@ -124,7 +124,7 @@ CREATE TABLE rollup_dirty (
 );
 ```
 
-Idempotency lives in the primary key (see ADR 0004): `INSERT ... ON CONFLICT (user_id, source, external_id) DO UPDATE SET ... WHERE excluded.payload <> events.payload OR ...`. Re-running a sync or receiving a duplicate push changes nothing. `external_id` must be stable and source-defined: Spotify `played_at + track id`, Hevy workout id, Apple Health sample UUID (UNVERIFIED that Shortcuts exposes it; otherwise a hash of type + start + end + value), Calendar event id + instance start.
+Idempotency lives in the primary key (see ADR 0004): `INSERT ... ON CONFLICT (user_id, source, external_id) DO UPDATE SET ... WHERE excluded.payload <> events.payload OR ...`. Re-running a sync or receiving a duplicate push changes nothing. `external_id` must be stable and source-defined: Spotify `played_at + track id`, Hevy workout id, Apple Health UUID if available. The owner reports Shortcuts exposes Name, Source, Duration, End Date, Start Date, Unit, Value, and Type, but no identifier in that detail list; the current normalizer therefore uses a deterministic composite of type, dates, value, unit, and source. Identical samples can collide, and corrected samples can appear as new events; verify actual serialization and availability of an identifier on-device.
 
 ## API outline
 

@@ -94,7 +94,7 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 ## Layer 3: push connector, Queue, R2, backfill, DLQ (~12-15 h)
 
-**Status:** in progress. The first security foundation is implemented locally: migration `0003_ingest_tokens.sql`, owner-only create/list/revoke endpoints, and source-scoped device tokens for ingestion. The plaintext is returned once and only its SHA-256 hash is stored. Verified with real-D1 tests, full suite (228 tests), typecheck, lint and build; migration 0003 is applied to local D1 only. Not deployed. The Shortcuts `Find Health Samples` action is available on the owner's phone; raw sample field mapping is still pending. Do not put the owner API token in a Shortcut.
+**Status:** in progress. Implemented: migration `0003_ingest_tokens.sql`, owner-only create/list/revoke endpoints, source-scoped device tokens, and a pure Apple Health normalizer. The owner confirmed Shortcuts exposes Name, Source, Duration, End Date, Start Date, Unit, Value, and Type. No identifier appeared in the listed details, so the normalizer uses a deterministic composite fallback; collisions between otherwise identical samples remain possible. Verified with real-D1 token tests and synthetic normalizer tests, full suite (234 tests), typecheck, lint and build; migration 0003 is applied to local D1 only. Not deployed. Shortcut serialization and end-to-end push remain unverified. Do not put the owner API token in a Shortcut.
 
 **Tasks**
 - Apple Health bridge: inspect one raw Health sample with grouping and fill-missing disabled; confirm the fields and stable identifier exposed by Shortcuts before implementing the normalizer.
