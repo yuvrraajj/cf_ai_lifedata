@@ -1,0 +1,2 @@
+# Copy to .dev.vars (gitignored) for local development. Never commit real values.
+API_TOKEN=local-dev-only-change-me

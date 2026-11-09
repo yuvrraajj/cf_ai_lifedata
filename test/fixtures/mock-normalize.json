@@ -1,0 +1,52 @@
+{
+  "cases": [
+    {
+      "raw": { "id": "mock-1-0", "kind": "play", "ts": 1700000000000, "durationMs": 180000, "amount": 7 },
+      "expected": [
+        {
+          "source": "mock",
+          "type": "track_play",
+          "externalId": "mock-1-0",
+          "startAt": 1700000000000,
+          "endAt": 1700000180000,
+          "value": 180,
+          "unit": "s",
+          "payload": { "synthetic": true },
+          "schemaVer": 1
+        }
+      ]
+    },
+    {
+      "raw": { "id": "mock-1-1", "kind": "workout", "ts": 1700000300000, "durationMs": 1800000, "amount": 3 },
+      "expected": [
+        {
+          "source": "mock",
+          "type": "workout",
+          "externalId": "mock-1-1",
+          "startAt": 1700000300000,
+          "endAt": 1700002100000,
+          "value": 30,
+          "unit": "min",
+          "payload": { "synthetic": true },
+          "schemaVer": 1
+        }
+      ]
+    },
+    {
+      "raw": { "id": "mock-1-2", "kind": "steps", "ts": 1700000600000, "durationMs": 60000, "amount": 1234 },
+      "expected": [
+        {
+          "source": "mock",
+          "type": "steps",
+          "externalId": "mock-1-2",
+          "startAt": 1700000600000,
+          "endAt": null,
+          "value": 1234,
+          "unit": "count",
+          "payload": { "synthetic": true },
+          "schemaVer": 1
+        }
+      ]
+    }
+  ]
+}
