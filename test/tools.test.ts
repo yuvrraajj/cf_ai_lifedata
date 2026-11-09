@@ -81,7 +81,11 @@ describe("summarize_range", () => {
   });
 
   it("an empty range returns zero, not an error", async () => {
-    expect(await run("summarize_range", { from: "2025-01-01", to: "2025-02-01" })).toMatchObject({ totalEvents: 0, groups: [] });
+    expect(await run("summarize_range", { from: "2025-01-01", to: "2025-02-01" })).toMatchObject({ totalEvents: 0, groups: [], filters: { source: null, type: null }, note: expect.stringContaining("No stored events") });
+  });
+
+  it("echoes the filters used, so a zero caused by a filter is visible", async () => {
+    expect(await run("summarize_range", { ...march, source: "hevy", type: "track_play" })).toMatchObject({ totalEvents: 0, filters: { source: "hevy", type: "track_play" } });
   });
 
   it("returns an error the model can act on for bad ranges, without touching the database", async () => {
@@ -151,7 +155,7 @@ describe("tool contract", () => {
   });
 
   it("rejects malformed input at the schema, before execution", async () => {
-    for (const bad of [{ from: "yesterday", to: "today" }, { from: "2026-03-01" }, { from: "2026-03-01", to: "2026-04-01", source: "tiktok" }, { from: "2026-03-01T10:00:00+02:00", to: "2026-04-01" }]) {
+    for (const bad of [{ from: "yesterday", to: "today" }, { from: "2026-03-01" }, { from: "2026-03-01", to: "2026-04-01", source: "tiktok" }, { from: "2026-03-01", to: "2026-04-01", type: "track" }, { from: "2026-03-01T10:00:00+02:00", to: "2026-04-01" }]) {
       expect((await parse("summarize_range", bad)).issues).toBeDefined();
     }
     expect((await parse("top_artists", { ...march, limit: 21 })).issues).toBeDefined();
@@ -209,6 +213,20 @@ describe("model + tools end to end (scripted model)", () => {
     const result = await generateText({ model, prompt: "March?", tools, stopWhen: stepCountIs(4) });
     expect(result.steps[0]?.toolResults[0]?.output).toEqual({ error: "to_must_be_after_from" });
     expect(result.steps[1]?.toolResults[0]?.output).toMatchObject({ totalEvents: 5 });
+  });
+
+  it("a guessed type like \"track\" is rejected, then the retry without it returns the real count", async () => {
+    const model = new MockLanguageModelV3({
+      doGenerate: [
+        { content: [{ type: "tool-call", toolCallId: "call-1", toolName: "summarize_range", input: JSON.stringify({ ...march, source: "spotify", type: "track" }) }], finishReason: { unified: "tool-calls", raw: undefined }, usage, warnings: [] },
+        { content: [{ type: "tool-call", toolCallId: "call-2", toolName: "summarize_range", input: JSON.stringify({ ...march, source: "spotify" }) }], finishReason: { unified: "tool-calls", raw: undefined }, usage, warnings: [] },
+        { content: [{ type: "text", text: "done" }], finishReason: { unified: "stop", raw: undefined }, usage, warnings: [] },
+      ],
+    });
+    const result = await generateText({ model, prompt: "How many tracks in March?", tools, stopWhen: stepCountIs(4) });
+    expect(result.steps[0]?.toolResults).toHaveLength(0);
+    expect(result.steps[0]?.content.some((c) => c.type === "tool-error")).toBe(true);
+    expect(result.steps[1]?.toolResults[0]?.output).toMatchObject({ totalEvents: 4, groups: [{ type: "track_play", count: 4 }] });
   });
 
   it("a call with invalid arguments never reaches the database", async () => {
