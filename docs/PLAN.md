@@ -104,9 +104,12 @@ CREATE TABLE sync_state (
 );
 
 CREATE TABLE ingest_batches (
-  batch_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, source TEXT NOT NULL,
-  r2_key TEXT, sha256 TEXT, status TEXT NOT NULL, -- received | processed | dead
-  received_at INTEGER NOT NULL, processed_at INTEGER, error_code TEXT
+  user_id TEXT NOT NULL, batch_id TEXT NOT NULL, source TEXT NOT NULL,
+  status TEXT NOT NULL,                  -- received | processed | dead (Layer 1 writes only processed)
+  received_count INTEGER NOT NULL, changed_count INTEGER NOT NULL,
+  r2_key TEXT, sha256 TEXT,              -- sha256 of the canonical events; r2_key from Layer 3
+  received_at INTEGER NOT NULL, processed_at INTEGER, error_code TEXT,
+  PRIMARY KEY (user_id, batch_id)
 );
 
 CREATE TABLE rollups_daily (
@@ -130,8 +133,8 @@ All routes require auth, including `/health`.
 | Route | Purpose |
 |---|---|
 | `GET /health` | liveness plus migration version; no data |
-| `POST /v1/ingest/:source` | push batch (Apple Health); returns `202` with `batch_id` once archived and enqueued; replays of the same `batch_id` return `200` |
-| `GET /v1/events` | filters: `from`, `to`, `source`, `type`, `limit` (max 200), `cursor` |
+| `POST /v1/ingest/:source` | push batch; Layer 1 accepts canonical events synchronously and returns `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic). From Layer 3 it returns `202` after archiving and enqueueing. A repeated `batchId` with the same content returns `duplicate: true`; with different content `409` |
+| `GET /v1/events` | filters: `from` (inclusive), `to` (exclusive), `source`, `type`, `limit` (max 200), `cursor`; epoch-ms integers; unknown parameters are rejected |
 | `GET /v1/sync` | per-source status: cursor age, last success, last error, failures |
 | `POST /v1/sync/:source` | trigger a sync run (lease prevents overlap) |
 | `GET /v1/rollups` | daily aggregates with `computed_at` |

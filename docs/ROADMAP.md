@@ -36,11 +36,17 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 **Dependency pin:** `@cloudflare/ai-chat` is pinned to exactly `0.9.3`. Version `0.9.4` (what `^0.9.3` resolves to) calls `host._withAgentSpan`, which `agents@0.17.4` does not define, so every agent request returned a 500 even though the declared peer range allows it. Upgrade `agents` and `ai-chat` together, and re-run the smoke checks.
 
+**Workers AI duplicate-token shim:** Workers AI streams every token twice per chunk (OpenAI-style `choices[0].delta.content` and a native top-level `response`), and `workers-ai-provider` 3.2.1, 3.3.1 and 4.0.1 all emit both, so chat text rendered doubled ("II currently currently have no have no"). Version 4.x is not an option yet because it needs `ai@^7` while `agents` and `ai-chat` require `^6`. `src/ai/dedupe.ts` wraps the AI binding and removes the native copy only when the OpenAI-style copy carries the same data. `test/ai-dedupe.test.ts` has a canary test that fails once the provider is fixed upstream; at that point delete the shim and its use in `src/server.ts`. Re-check this when changing the model, since another model may stream in a different format.
+
 **Learn:** (a) Serverless edge compute and bindings: code runs in short-lived isolates and reaches storage through declared bindings. (b) *Question:* where does state live when no server stays up? (c) *On paper first:* draw request flow Worker -> bindings (D1, R2, Queue, AI, DO) and mark which are stateful, which are stateless. (d) *Interview questions:* 1) What are the tradeoffs of Workers versus a long-running server (cold start, CPU limit, no local disk)? 2) Why code against a Connector interface with a mock instead of the real API? 3) What belongs in CI for a deployable service and why does it run on every push?
 
 ---
 
-## Layer 1: D1 schema, ingest, query API (~8-10 h)
+## Layer 1: D1 schema, ingest, query API (~8-10 h) — implemented 2026-11-09
+
+**Status:** done and verified: 86 tests on real D1 (workerd), plus a live load run (5,000 events, full replay changed 0 rows, 0 duplicates; local emulator p95 ingest 85 ms, page 12 ms; production latency not measured). Ingest uses the owner token until per-device tokens arrive in Layer 3; REST routes accept the token only in the `Authorization` header.
+
+**First-time setup:** `npm run db:migrate:local`, then `npm run dev`. For deploy: `npx wrangler d1 create lifedata`, paste the returned `database_id` into `wrangler.jsonc`, `npm run db:migrate:remote`, `npx wrangler secret put API_TOKEN`. (Creating the remote database is not done yet.) Load test: `API_TOKEN=... npm run load`.
 
 **Tasks**
 - Migrations for `events`, `sync_state`, `ingest_batches`; repository layer requiring `user_id`.

@@ -17,16 +17,16 @@ export async function tokenMatches(provided: string, expected: string): Promise<
   return diff === 0;
 }
 
-/** Bearer header first; the `token` query parameter exists only because browsers cannot set WebSocket headers. */
-export function extractToken(request: Request): string | null {
+/** Bearer header first. The `token` query parameter is opt-in because it can leak into logs; only WebSocket upgrades need it. */
+export function extractToken(request: Request, allowQuery = false): string | null {
   const match = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "");
   if (match?.[1] !== undefined) return match[1];
-  return new URL(request.url).searchParams.get("token");
+  return allowQuery ? new URL(request.url).searchParams.get("token") : null;
 }
 
-export async function isAuthorized(request: Request, env: AuthEnv): Promise<boolean> {
+export async function isAuthorized(request: Request, env: AuthEnv, allowQuery = false): Promise<boolean> {
   if (!env.API_TOKEN) return false;
-  const token = extractToken(request);
+  const token = extractToken(request, allowQuery);
   return token !== null && token.length > 0 && (await tokenMatches(token, env.API_TOKEN));
 }
 
@@ -43,7 +43,7 @@ export async function authorizeAgentRoute(
   route: { name: string },
   env: AuthEnv,
 ): Promise<Response | undefined> {
-  if (!(await isAuthorized(request, env))) return unauthorized();
+  if (!(await isAuthorized(request, env, true))) return unauthorized();
   if (route.name !== OWNER_AGENT_NAME) return new Response("Forbidden", { status: 403 });
   return undefined;
 }

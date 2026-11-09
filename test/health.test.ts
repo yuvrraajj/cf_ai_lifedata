@@ -46,15 +46,17 @@ describe("tokenMatches", () => {
 describe("extractToken", () => {
   it("prefers the bearer header over the query parameter", () => {
     const r = req("Bearer from-header", "https://example.test/agents/x/owner?token=from-query");
-    expect(extractToken(r)).toBe("from-header");
+    expect(extractToken(r, true)).toBe("from-header");
   });
 
-  it("falls back to the query parameter for WebSocket upgrades", () => {
-    expect(extractToken(req(undefined, "https://example.test/a?token=q"))).toBe("q");
+  it("uses the query parameter only when explicitly allowed", () => {
+    const r = req(undefined, "https://example.test/a?token=q");
+    expect(extractToken(r, true)).toBe("q");
+    expect(extractToken(r)).toBeNull();
   });
 
   it("returns null when absent", () => {
-    expect(extractToken(req())).toBeNull();
+    expect(extractToken(req(), true)).toBeNull();
   });
 });
 

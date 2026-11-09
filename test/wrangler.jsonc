@@ -1,0 +1,5 @@
+{
+  "name": "lifedata-test",
+  "compatibility_date": "2026-06-11",
+  "d1_databases": [{ "binding": "DB", "database_name": "lifedata-test", "database_id": "test-db" }]
+}

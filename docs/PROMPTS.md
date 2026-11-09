@@ -6,4 +6,5 @@ The full prompt history is submitted with the Cloudflare application. This file 
 |---|---|---|---|
 | 2026-11-09 | Connect the workspace to the GitHub remote | Remote `origin` already pointed at the repo; push dry-run reached it after access was fixed, but was rejected (`fetch first`): remote has commits not present locally | Nothing in the repo; needs a `git pull --rebase` before the first push |
 | 2026-11-09 | Plan lifedata-api (architecture, scalability, security, roadmap, ADRs) | Verified Cloudflare/Spotify/Google Calendar docs; found the Spotify policy conflict; owner chose to build Spotify anyway; Hevy and Apple Shortcuts marked UNVERIFIED | Wrote `docs/PLAN.md`, `ROADMAP.md`, `RISKS.md`, `adr/0001-0007`, `.github/copilot-instructions.md`, this file |
-| 2026-11-09 | Start implementation (Layer 0) | Planning-only limit lifted by owner; Layer 0 core started | See the commit that adds `src/`, `test/`, CI |
+| 2026-11-09 | Start implementation (Layer 0) | Planning-only limit lifted by owner; starter merged, `/health` and agent routes authenticated, chat verified on Llama 3.3; found and pinned an `ai-chat`/`agents` mismatch | Commits `87883c3`..`e81b5d1` on `main` |
+| 2026-11-09 | Build next steps (Layer 1) | D1 schema, idempotent ingest, signed-cursor pagination, 86 tests on real D1, load script | See the Layer 1 commit |

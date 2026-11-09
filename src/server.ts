@@ -3,7 +3,8 @@ import { routeAgentRequest } from "agents";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import { convertToModelMessages, pruneMessages, stepCountIs, streamText } from "ai";
 import { authorizeAgentRoute, type AuthEnv } from "./auth";
-import { handleHealth } from "./api/health";
+import { handleApi } from "./api/router";
+import { withDedupedStream } from "./ai/dedupe";
 
 // Free-tier friendly and function-calling capable (Workers AI model page, verified 2026-11-09).
 export const CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -19,7 +20,8 @@ export class ChatAgent extends AIChatAgent<Env> {
   chatRecovery = true;
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    const workersai = createWorkersAI({ binding: this.env.AI });
+    // The wrapper fixes tokens being streamed twice; see src/ai/dedupe.ts.
+    const workersai = createWorkersAI({ binding: withDedupedStream(this.env.AI) });
 
     const result = streamText({
       model: workersai(CHAT_MODEL, { sessionAffinity: this.sessionAffinity }),
@@ -39,9 +41,8 @@ export class ChatAgent extends AIChatAgent<Env> {
 
 export default {
   async fetch(request: Request, env: AppEnv) {
-    if (new URL(request.url).pathname === "/health") {
-      return handleHealth(request, env);
-    }
+    const api = await handleApi(request, env);
+    if (api) return api;
 
     const guard = (req: Request, route: { name: string }) =>
       authorizeAgentRoute(req, route, env);
