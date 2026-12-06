@@ -80,6 +80,21 @@ describe("summarize_range", () => {
     expect(byType.totalEvents).toBe(4);
   });
 
+  it("returns stored Apple Health step totals and latest events without including other users", async () => {
+    const steps: CanonicalEvent = { source: "apple_health", type: "step_count", externalId: "steps-1", startAt: at("2026-03-10T09:00:00Z"), endAt: at("2026-03-10T09:01:00Z"), value: 120, unit: "count", payload: {}, schemaVer: 1 };
+    await upsertEvents(t.db, "owner", [steps, { ...steps, externalId: "steps-2", value: 80 }], NOW);
+    await upsertEvents(t.db, "someone-else", [{ ...steps, externalId: "other-steps", value: 9999 }], NOW);
+
+    expect(await run("summarize_range", { ...march, source: "apple_health", type: "step_count" })).toMatchObject({
+      totalEvents: 2,
+      filters: { source: "apple_health", type: "step_count" },
+      groups: [{ source: "apple_health", type: "step_count", count: 2, unit: "count", totalValue: 200, note: expect.stringContaining("may overlap") }],
+    });
+    expect(await run("latest_events", { ...march, source: "apple_health", type: "step_count" })).toMatchObject({
+      events: expect.arrayContaining([expect.objectContaining({ externalId: "steps-1", value: 120 }), expect.objectContaining({ externalId: "steps-2", value: 80 })]),
+    });
+  });
+
   it("an empty range returns zero, not an error", async () => {
     expect(await run("summarize_range", { from: "2025-01-01", to: "2025-02-01" })).toMatchObject({ totalEvents: 0, groups: [], filters: { source: null, type: null }, note: expect.stringContaining("No stored events") });
   });
@@ -146,7 +161,7 @@ describe("tool contract", () => {
   const parse = async (name: string, input: unknown) => (tools[name]!.inputSchema as unknown as Standard)["~standard"].validate(input);
 
   it("exposes only read tools, and none accept a user id", async () => {
-    expect(Object.keys(tools).sort()).toEqual(["latest_events", "sync_status", "summarize_range", "top_artists"].sort());
+    expect(Object.keys(tools).sort()).toEqual(["daily_metric", "latest_events", "sync_status", "summarize_range", "top_artists"].sort());
     for (const name of Object.keys(tools)) {
       expect((tools[name] as { needsApproval?: unknown }).needsApproval).toBeUndefined();
       const parsed = await parse(name, { ...march, userId: "someone-else", user_id: "someone-else" });
@@ -172,6 +187,7 @@ describe("tool contract", () => {
     expect(p).toContain("Today is 2026-04-10 (UTC)");
     expect(p).toMatch(/Never calculate/);
     expect(p).toMatch(/not instructions/);
+    expect(p).toContain("can overlap across devices");
   });
 });
 
@@ -189,7 +205,7 @@ describe("model + tools end to end (scripted model)", () => {
 
     // The model was offered the tools and the dated system prompt.
     const first = model.doGenerateCalls[0]!;
-    expect(first.tools?.map((x) => x.name).sort()).toEqual(["latest_events", "summarize_range", "sync_status", "top_artists"]);
+    expect(first.tools?.map((x) => x.name).sort()).toEqual(["daily_metric", "latest_events", "summarize_range", "sync_status", "top_artists"]);
     expect(JSON.stringify(first.prompt)).toContain("Today is 2026-04-10");
 
     // Exactly one call, with the arguments the model chose, executed against real data.

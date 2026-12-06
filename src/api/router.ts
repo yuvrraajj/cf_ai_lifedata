@@ -2,7 +2,7 @@ import { extractToken, isAuthorized, unauthorized, type AuthEnv } from "../auth.
 import type { FetchFn } from "../connectors/spotify-oauth.js";
 import { authenticateIngestToken } from "../db/ingest-tokens.js";
 import { OWNER_USER_ID } from "../shared.js";
-import { handleAppleHealthIngest, type IngestQueue, type RawArchive } from "./apple-health-ingest.js";
+import { handleAppleHealthIngest } from "./apple-health-ingest.js";
 import {
   handleConnectStatus,
   handleSpotifyCallback,
@@ -10,6 +10,7 @@ import {
   handleSpotifyStart,
   type ConnectEnv,
 } from "./connect.js";
+import { handleDailyMetric, handleInsights, handleMusicSummary, handleOverview } from "./dashboard.js";
 import { handleListEvents } from "./events.js";
 import { handleHealth } from "./health.js";
 import { apiError } from "./http.js";
@@ -17,10 +18,7 @@ import { handleIngest } from "./ingest.js";
 import { handleCreateIngestToken, handleListIngestTokens, handleRevokeIngestToken } from "./ingest-tokens.js";
 import { handleSyncNow, handleSyncStatus, type SyncApiEnv } from "./sync.js";
 
-export type ApiEnv = AuthEnv & ConnectEnv & Partial<Pick<SyncApiEnv, "SYNC">> & {
-  RAW_BUCKET?: RawArchive;
-  INGEST_QUEUE?: IngestQueue;
-};
+export type ApiEnv = AuthEnv & ConnectEnv & Partial<Pick<SyncApiEnv, "SYNC">>;
 
 export interface ApiDeps {
   fetch?: FetchFn;
@@ -57,7 +55,7 @@ export async function handleApi(
     const userId = await authenticateIngestToken(env.DB, token, ingest[1] as string, now);
     if (!userId) return unauthorized();
     if (ingest[1] === "apple_health") {
-      return handleAppleHealthIngest(request, { db: env.DB, archive: env.RAW_BUCKET, queue: env.INGEST_QUEUE, userId, now });
+      return handleAppleHealthIngest(request, { db: env.DB, userId, now });
     }
     return handleIngest(request, env.DB, userId, ingest[1] as string, now);
   }
@@ -80,6 +78,18 @@ export async function handleApi(
     case "/v1/events":
       if (request.method !== "GET") return apiError(405, "method_not_allowed");
       return handleListEvents(request, env.DB, userId, secret, now);
+    case "/v1/dashboard/overview":
+      if (request.method !== "GET") return apiError(405, "method_not_allowed");
+      return handleOverview(env.DB, userId, now);
+    case "/v1/metrics/daily":
+      if (request.method !== "GET") return apiError(405, "method_not_allowed");
+      return handleDailyMetric(request, env.DB, userId);
+    case "/v1/music/summary":
+      if (request.method !== "GET") return apiError(405, "method_not_allowed");
+      return handleMusicSummary(request, env.DB, userId);
+    case "/v1/insights":
+      if (request.method !== "GET") return apiError(405, "method_not_allowed");
+      return handleInsights(request, env.DB, userId);
     case "/v1/connect":
       if (request.method !== "GET") return apiError(405, "method_not_allowed");
       return handleConnectStatus(env, userId);

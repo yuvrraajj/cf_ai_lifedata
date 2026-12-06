@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useState, useEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { useAgent } from "agents/react";
 import { useAgentChat } from "@cloudflare/ai-chat/react";
 import { getToolName, isToolUIPart, type UIMessage } from "ai";
@@ -24,8 +24,6 @@ import {
   GearIcon,
   ChatCircleDotsIcon,
   CircleIcon,
-  MoonIcon,
-  SunIcon,
   CheckCircleIcon,
   XCircleIcon,
   BrainIcon,
@@ -61,33 +59,6 @@ function fileToDataUri(file: File): Promise<string> {
     reader.onerror = reject;
     reader.readAsDataURL(file);
   });
-}
-
-// ── Small components ──────────────────────────────────────────────────
-
-function ThemeToggle() {
-  const [dark, setDark] = useState(
-    () => document.documentElement.getAttribute("data-mode") === "dark"
-  );
-
-  const toggle = useCallback(() => {
-    const next = !dark;
-    setDark(next);
-    const mode = next ? "dark" : "light";
-    document.documentElement.setAttribute("data-mode", mode);
-    document.documentElement.style.colorScheme = mode;
-    localStorage.setItem("theme", mode);
-  }, [dark]);
-
-  return (
-    <Button
-      variant="secondary"
-      shape="square"
-      icon={dark ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-      onClick={toggle}
-      aria-label="Toggle theme"
-    />
-  );
 }
 
 // ── Tool rendering ────────────────────────────────────────────────────
@@ -383,7 +354,7 @@ function Chat({ token }: { token: string }) {
 
   return (
     <div
-      className="flex flex-col h-screen bg-kumo-elevated relative"
+      className="flex flex-col h-full bg-kumo-elevated relative"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -431,7 +402,6 @@ function Chat({ token }: { token: string }) {
                 aria-label="Toggle debug mode"
               />
             </div>
-            <ThemeToggle />
             <Button
               variant="secondary"
               icon={<TrashIcon size={16} />}
@@ -706,61 +676,10 @@ function Chat({ token }: { token: string }) {
   );
 }
 
-// The token lives in sessionStorage so it is dropped when the tab closes.
-const TOKEN_KEY = "lifedata.token";
-
-function TokenGate({ onSubmit }: { onSubmit: (token: string) => void }) {
-  const [value, setValue] = useState("");
-  return (
-    <div className="flex items-center justify-center h-screen bg-kumo-elevated">
-      <form
-        className="w-80 space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (value.trim()) onSubmit(value.trim());
-        }}
-      >
-        <Text size="sm" bold>
-          Owner token
-        </Text>
-        <input
-          type="password"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          aria-label="Owner token"
-          autoComplete="off"
-          className="w-full px-3 py-2 text-sm rounded-lg border border-kumo-line bg-kumo-base text-kumo-default"
-        />
-        <Button type="submit" variant="primary" disabled={!value.trim()}>
-          Continue
-        </Button>
-      </form>
-    </div>
-  );
-}
-
-export default function App() {
-  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY));
+export default function ChatTab({ token }: { token: string }) {
   return (
     <Toasty>
-      <Suspense
-        fallback={
-          <div className="flex items-center justify-center h-screen text-kumo-inactive">
-            Loading...
-          </div>
-        }
-      >
-        {token ? (
-          <Chat token={token} />
-        ) : (
-          <TokenGate
-            onSubmit={(t) => {
-              sessionStorage.setItem(TOKEN_KEY, t);
-              setToken(t);
-            }}
-          />
-        )}
-      </Suspense>
+      <Chat token={token} />
     </Toasty>
   );
 }

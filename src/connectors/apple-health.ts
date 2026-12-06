@@ -1,4 +1,5 @@
 import { SCHEMA_VERSION, type CanonicalEvent } from "../core/event.js";
+import { metricForType, sleepStage, slug, unitFactor } from "../core/health-metrics.js";
 
 const MAX_LABEL = 120;
 const TYPE = /^[a-z][a-z0-9_]{0,63}$/;
@@ -14,9 +15,24 @@ export interface AppleHealthSample {
   type?: unknown;
 }
 
+export type SampleRejection =
+  | "not_an_object"
+  | "invalid_type"
+  | "invalid_start_date"
+  | "invalid_end_date"
+  | "missing_end_date"
+  | "invalid_value"
+  | "missing_value"
+  | "invalid_unit"
+  | "invalid_sleep_stage";
+
+export type SampleResult = { ok: true; event: CanonicalEvent } | { ok: false; reason: SampleRejection };
+
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const clipped = (value: string) => value.slice(0, MAX_LABEL);
 const field = (raw: Record<string, unknown>, snake: string, camel: string): unknown => raw[snake] ?? raw[camel];
+const absent = (value: unknown) => value === null || value === undefined;
+const round = (value: number) => Math.round(value * 1e6) / 1e6;
 
 function dateMs(value: unknown): number | null {
   if (typeof value === "number") return Number.isSafeInteger(value) && value > 0 ? value : null;
@@ -27,45 +43,69 @@ function dateMs(value: unknown): number | null {
 
 function sampleType(value: unknown): string | null {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_LABEL) return null;
-  const slug = value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  if (!slug) return null;
-  const normalized = slug === "step" || slug === "steps" ? "step_count" : slug;
-  return TYPE.test(normalized) ? normalized : null;
+  const s = slug(value);
+  const canonical = metricForType(s)?.id ?? s;
+  return TYPE.test(canonical) ? canonical : null;
 }
 
 function numericValue(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
-  if (typeof value !== "string" || value.length === 0 || value.length > 32) return null;
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > 32) return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** Maps Shortcuts' explicitly selected Health Sample details into one minimal canonical event. */
-export function normalizeAppleHealthSample(raw: unknown): CanonicalEvent[] {
-  if (!isObject(raw)) return [];
+/** Maps one Shortcut Health sample into a canonical event, or a machine-readable reason it was rejected. */
+export function parseAppleHealthSample(raw: unknown): SampleResult {
+  if (!isObject(raw)) return { ok: false, reason: "not_an_object" };
   const type = sampleType(raw["type"]);
-  const startDate = field(raw, "start_date", "startDate");
-  const endDate = field(raw, "end_date", "endDate");
-  const startAt = dateMs(startDate);
-  if (!type || startAt === null) return [];
+  if (!type) return { ok: false, reason: "invalid_type" };
+  const startAt = dateMs(field(raw, "start_date", "startDate"));
+  if (startAt === null) return { ok: false, reason: "invalid_start_date" };
 
-  const endAt = endDate === null || endDate === undefined ? null : dateMs(endDate);
-  if (endDate !== null && endDate !== undefined && (endAt === null || endAt < startAt)) return [];
-  const value = raw["value"] === null || raw["value"] === undefined ? null : numericValue(raw["value"]);
-  if (raw["value"] !== null && raw["value"] !== undefined && value === null) return [];
-  const unit = typeof raw["unit"] === "string" && raw["unit"].length > 0 && raw["unit"].length <= 32 ? raw["unit"] : null;
+  const endDate = field(raw, "end_date", "endDate");
+  const endAt = absent(endDate) ? null : dateMs(endDate);
+  if (!absent(endDate) && (endAt === null || endAt < startAt)) return { ok: false, reason: "invalid_end_date" };
+
+  const metric = metricForType(type);
+  const rawUnit = typeof raw["unit"] === "string" && raw["unit"].length > 0 && raw["unit"].length <= 32 ? raw["unit"] : null;
+  let value: number | null;
+  let unit: string | null;
+  let category: string | null = null;
+
+  if (metric?.aggregation === "sleep") {
+    if (endAt === null) return { ok: false, reason: "missing_end_date" };
+    category = sleepStage(raw["value"]);
+    if (!category) return { ok: false, reason: "invalid_sleep_stage" };
+    value = null;
+    unit = null;
+  } else if (metric?.aggregation === "workout") {
+    if (endAt === null) return { ok: false, reason: "missing_end_date" };
+    value = round((endAt - startAt) / 60_000);
+    unit = metric.unit;
+  } else {
+    value = absent(raw["value"]) ? null : numericValue(raw["value"]);
+    if (!absent(raw["value"]) && value === null) return { ok: false, reason: "invalid_value" };
+    if (metric) {
+      if (value === null) return { ok: false, reason: "missing_value" };
+      const factor = unitFactor(metric, rawUnit);
+      if (factor === null) return { ok: false, reason: "invalid_unit" };
+      value = round(value * factor);
+      unit = metric.unit;
+    } else {
+      unit = rawUnit;
+    }
+  }
+
   const sourceName = typeof raw["source"] === "string" && raw["source"].length > 0 ? clipped(raw["source"]) : null;
   const name = typeof raw["name"] === "string" && raw["name"].length > 0 ? clipped(raw["name"]) : null;
   const durationMs = endAt === null ? null : endAt - startAt;
 
-  // Shortcuts exposes no sample UUID in the inspected detail list; identical samples can share this fallback key.
-  const externalId = [type, startAt, endAt ?? "instant", value ?? "null", unit ?? "", sourceName ?? ""].join(":");
-  return [
-    {
+  // Shortcuts exposes no sample UUID; identical samples share this fallback key.
+  const externalId = [type, startAt, endAt ?? "instant", category ?? value ?? "null", unit ?? "", sourceName ?? ""].join(":");
+  return {
+    ok: true,
+    event: {
       source: "apple_health",
       type,
       externalId,
@@ -77,8 +117,14 @@ export function normalizeAppleHealthSample(raw: unknown): CanonicalEvent[] {
         ...(name ? { name } : {}),
         ...(sourceName ? { sourceName } : {}),
         ...(durationMs !== null ? { durationMs } : {}),
+        ...(category ? { category } : {}),
       },
       schemaVer: SCHEMA_VERSION,
     },
-  ];
+  };
+}
+
+export function normalizeAppleHealthSample(raw: unknown): CanonicalEvent[] {
+  const result = parseAppleHealthSample(raw);
+  return result.ok ? [result.event] : [];
 }

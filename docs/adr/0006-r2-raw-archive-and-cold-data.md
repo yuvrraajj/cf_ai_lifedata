@@ -1,6 +1,6 @@
 # ADR 0006: R2 raw archive and cold storage
 
-Status: accepted. Date: 2026-11-09.
+Status: deferred. Date: 2026-11-10. The current deployment avoids R2 because the owner does not want to add a payment method.
 
 ## Context
 Normalizers and schemas will change. Without the original payloads, fixing a normalizer cannot repair historical data. D1 is limited (500 MB per database on Free) and is the wrong home for bulky raw JSON and XML.
@@ -11,9 +11,10 @@ Normalizers and schemas will change. Without the original payloads, fixing a nor
 3. **Archive raw payloads in R2** keyed `user/source/yyyy/mm/dd/batch_id.json`, with `sha256` and `schema_ver` recorded in `ingest_batches`.
 
 ## Decision
-Option 3 for pushed batches and backfill chunks (Layer 3). R2 also holds aged monthly event snapshots once compacted. The bucket is private; access only through the Worker. Raw objects expire by lifecycle rule (default 90 days, configurable).
+For the current no-payment deployment, keep only normalized Apple Health events in D1 and do not require R2. If raw replay, large backfill or cold snapshots become necessary, revisit option 3 and confirm account billing requirements with the owner before enabling R2.
 
 ## Consequences
+The following consequences apply only if the owner later enables R2:
 - Re-normalization: replay archived batches through the new normalizer; upserts are idempotent (ADR 0004).
 - R2 Free tier: 10 GB-month storage, 1M Class A (writes) and 10M Class B (reads) per month; deletes are free; egress free.
 - Archive write happens before enqueue; if enqueue fails the batch stays `received` and the reconciler retries.

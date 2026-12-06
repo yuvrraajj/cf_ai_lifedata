@@ -92,34 +92,24 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 
 ---
 
-## Layer 3: push connector, Queue, R2, backfill, DLQ (~12-15 h)
+## Layer 3: Apple Health push ingestion (D1-only, no payment method)
 
-**Status:** implementation in progress; the first async Apple Health path is implemented. It archives raw samples to private R2, stores a `received` batch row, queues a reference-only message, normalizes and upserts in the consumer, tracks DLQ status, and re-enqueues stale batches from cron. Owner-only source-scoped ingest-token management and the normalizer are included. The owner reports Shortcuts exposes Name, Source, Duration, End Date, Start Date, Unit, Value, and Type; ISO 8601 date formatting is available. The listed fields contain no sample identifier, so identical samples may collide under the deterministic fallback ID. Verified with synthetic D1/R2/Queue tests, full suite (240 tests), typecheck, lint and build. Migration 0003 is local only. **Not deployed or tested against a real Shortcut.** Do not put the owner API token in a Shortcut.
+**Status:** D1-only ingest deployed 2026-11-15; remote migration 0003 applied, and two earlier Queues are unused. Each small request normalizes and upserts synchronously in D1, with no R2 bucket or Queue binding required. The owner reports iPhone dynamic batching works and confirmed one ingested event through the events API. Unattended automation and reliable retries remain unverified. No sample identifier appeared in Shortcuts, so identical samples may collide under the deterministic fallback ID. Do not put the owner API token in a Shortcut.
 
 **Tasks**
-- Apply migration 0003 remotely; create the named R2 bucket and Queues, then deploy. Configure an R2 lifecycle expiry for raw health batches before sending real data.
+- Deploy future local changes only when requested; no R2 bucket or Queue binding is required.
 - Issue a device token through `POST /v1/ingest-tokens`; keep it in the Shortcut only. `GET /v1/ingest-tokens` lists metadata; `DELETE /v1/ingest-tokens/:id` revokes it.
-- Build the Shortcut Dictionary with `startDate` and `endDate` formatted as ISO 8601; test one sample end to end and verify it becomes an event.
-- Add a replay endpoint for DLQ batches; streaming XML export backfill remains pending.
+- Build the Shortcut Dictionary with `startDate` and `endDate` formatted as ISO 8601; post one sample and verify the event in `/v1/events`.
+- Keep Shortcut batches small and retry failed requests with the same `batchId`; raw replay and large XML backfill are deferred.
 
-**Production resource setup (not run):**
-```sh
-npx wrangler d1 migrations apply lifedata --remote
-npx wrangler r2 bucket create lifedata-raw
-npx wrangler r2 bucket lifecycle add lifedata-raw apple-health-raw-expiry owner/apple_health --expire-days 90
-npx wrangler queues create lifedata-ingest
-npx wrangler queues create lifedata-ingest-dlq
-npm run deploy
-```
-- Streaming XML export backfill in bounded chunks.
+**Production setup:** migration 0003 was applied and the previously exposed owner token was rotated. Use the source-scoped device token in the Shortcut.
 
 **Acceptance criteria**
-- Duplicate `batch_id` is a no-op; redelivered queue message does not change row counts.
-- A poisoned message lands in the DLQ with its batch id; fixing the normalizer and replaying from R2 recovers it.
-- A multi-hundred-MB synthetic XML streams without exceeding Worker memory.
-- Re-normalizing archived payloads after a `schema_ver` bump produces updated rows without duplicates.
+- Repeating the same `batchId` returns a duplicate result and creates no duplicate events; different content with that id returns `409`.
+- A Shortcut can post a small ISO 8601 sample and the normalized event appears in D1.
+- A failed client request can be retried with the same `batchId`; large backfills and raw replay are deferred.
 
-**Learn:** (a) Decoupling with queues, at-least-once delivery, dead letters, raw-versus-normalized storage. (b) *Question:* what happens when processing fails halfway, or the same message arrives twice? (c) *On paper first:* a table of every failure point (after R2 write, after enqueue, mid-batch, after ack) with the expected state and the recovery action. (d) *Interview:* 1) What does at-least-once delivery force you to do in the consumer? 2) Why archive raw payloads, and when would you replay them? 3) How do you apply backpressure when a queue backs up?
+**Learn:** (a) Device-scoped auth, normalization and D1 idempotency. (b) *Question:* what happens when a phone retries after a timeout? (c) *On paper first:* draw request -> normalize -> D1 upsert -> response, including a retry after the write. (d) *Interview:* 1) Why does the stable event key matter if the client retries? 2) What fidelity is lost without a raw archive? 3) At what volume would async processing justify its cost?
 
 ---
 

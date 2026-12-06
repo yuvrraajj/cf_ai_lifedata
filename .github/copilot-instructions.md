@@ -1,5 +1,7 @@
 # Copilot instructions for lifedata-api
 
+Read `docs/AGENT_CONTEXT.md` first when resuming. Keep its state, verification and next step current at session end; keep it concise and free of secrets or personal data.
+
 Single-user personal life-data backend on Cloudflare (TypeScript). Read `docs/PLAN.md`, `docs/ROADMAP.md`, `docs/RISKS.md` and `docs/adr/` before changing architecture.
 
 ## Stack

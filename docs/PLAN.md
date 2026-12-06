@@ -33,12 +33,6 @@ flowchart LR
   MK --> WF
   AH -->|POST /v1/ingest| API[Worker API<br/>auth + validate]
   WF --> NORM[Normalize<br/>pure functions]
-  API --> R2[(R2 raw archive)]
-  API --> Q[[Queue]]
-  Q --> CONS[Queue consumer]
-  CONS --> NORM
-  Q -.max retries.-> DLQ[[Dead-letter queue]]
-  WF --> R2
   NORM --> UPS[Idempotent upsert]
   UPS --> D1[(D1: events, sync_state,<br/>rollups, batches)]
   D1 --> ROLL[Rollup Workflow<br/>dirty buckets]
@@ -50,12 +44,12 @@ flowchart LR
   QAPI --> UI
 ```
 
-Layers 0-2 have no Queue or R2: Workflows call the connector, normalize, and upsert directly. Layer 3 adds the Queue/R2 path for pushed data and backfill.
+The no-payment deployment uses Workers and D1 only for Apple Health: validate, normalize and upsert each small request inline. Queue/R2 archival and backfill are deferred; requests have no server-side delayed retry, and raw samples cannot be replayed from an archive.
 
 ## Data flow
 
 1. **Polled sources (Spotify, Hevy, Calendar):** Cron fires, creates a Workflow instance keyed by `source + scheduled time`. Steps: load cursor, fetch page(s), normalize, upsert batch, then persist cursor. The cursor is advanced only after the events it covers are committed.
-2. **Pushed source (Apple Health):** phone POSTs JSON to `/v1/ingest/apple_health` with a device token. The Worker validates and size-caps the body, writes the raw payload to R2, records a batch row in D1 (`status=received`), and enqueues one message per batch (not per event). The consumer normalizes and upserts, then marks the batch `processed`.
+2. **Pushed source (Apple Health):** phone POSTs a small JSON sample batch to `/v1/ingest/apple_health` with a source-scoped device token. The Worker validates and size-caps the request, normalizes samples inline, upserts canonical events to D1, and records the batch as `processed`. Repeating a request is idempotent. No raw archive is retained.
 3. **Backfill:** XML export is streamed and parsed in bounded chunks on a client or Worker, each chunk posted as an ingest batch. The whole export is never held in Worker memory (128 MB limit).
 4. **Reads:** REST and chat tools read only D1.
 
@@ -133,7 +127,7 @@ All routes require authentication, including `/health`. Owner routes use the own
 | Route | Purpose |
 |---|---|
 | `GET /health` | liveness plus migration version; no data |
-| `POST /v1/ingest/apple_health` | requires an active Apple Health device token and `{batchId?, samples:[{name,source,duration,startDate,endDate,unit,value,type}]}`; archives the raw batch to private R2, records `received` in D1, sends only its reference to Queue, and returns `202`. Max 500 samples and 1 MiB. A repeated `batchId` with matching content is idempotent; different content returns `409` |
+| `POST /v1/ingest/apple_health` | requires an active Apple Health device token and `{batchId?, samples:[{name,source,duration,startDate,endDate,unit,value,type}]}`; normalizes and upserts inline, records `processed` in D1, and returns `200`. Max 500 samples and 1 MiB. A repeated `batchId` with matching content is idempotent; different content returns `409` |
 | `POST /v1/ingest/:source` (other sources) | requires an active device token scoped to `:source`; validates canonical events and writes synchronously with `200 {batchId, received, changed, duplicate}` (max 500 events, 1 MiB, strict schema, atomic) |
 | `POST /v1/ingest-tokens` | owner-authenticated; creates an Apple Health device token and returns its plaintext once |
 | `GET /v1/ingest-tokens` | owner-authenticated; lists token metadata only, never the token or hash |
@@ -152,13 +146,11 @@ All routes require authentication, including `/health`. Owner routes use the own
 
 **Cursor pagination:** the cursor is an opaque, signed encoding of `(start_at, source, external_id, as_of_ingested_at, filter_hash)`. Queries seek with `WHERE (start_at, source, external_id) > (?, ?, ?)` on the `events_time` index and `ingested_at <= as_of`. Offset pagination re-scans skipped rows (cost grows with page depth) and shifts or duplicates rows when inserts or late data arrive mid-traversal (ADR 0003).
 
-## Retries, backoff, DLQ, at-least-once
+## Retries and request delivery
 
-- **Backoff:** full-jitter exponential, `delay = random(0, min(cap, base * 2^attempt))`, honouring `Retry-After` on 429/503. Permanent errors (401 after refresh failure, 400/422 schema errors) are not retried; they set `status=reauth_required` or send the batch to the DLQ.
+- **Provider backoff:** full-jitter exponential, `delay = random(0, min(cap, base * 2^attempt))`, honouring `Retry-After` on 429/503. Permanent provider errors (401 after refresh failure) set `status=reauth_required`.
 - **Workflow steps:** use per-step retry configuration (Workflows documents `retries.limit/delay/backoff`). A native jitter option is not documented, so jitter is applied in code where it matters. Exact config syntax: verify when implementing.
-- **Queue:** Apple Health messages carry only owner/source/batch/R2 identifiers, not health values. `max_retries` is 3 with a DLQ consumer that marks the batch `dead`; individual messages are acked or retried with `msg.retry({ delaySeconds: 30 })`. A scheduled reconciler re-enqueues up to 50 `received` batches older than 5 minutes, covering the non-atomic R2/D1/Queue boundary.
-- **At-least-once:** Queues documents at-least-once delivery, so a message may be delivered more than once. Consumers must be idempotent: the unique key makes upserts safe, and `ingest_batches.status` makes batch processing safe to repeat. Ack per message so a failure on message 8 does not replay 1-7 (a thrown error retries the whole batch).
-- **No cross-service atomicity:** R2 write, Queue send, and D1 write are separate. Order is R2 archive, D1 batch row, enqueue; a scheduled reconciler re-enqueues stale `received` batches.
+- **Apple Health retries:** this deployment processes requests synchronously in D1. The Shortcut should retry transient non-2xx responses with the same `batchId`; the event upsert makes retries safe.
 
 ## Chat agent: tools compute, the LLM narrates
 
@@ -185,11 +177,11 @@ Events stay the source of truth. Ingest marks the old and new day of any inserte
 
 - Per year: 552 x 365 = **201,480 events**.
 - Row size ~1 KiB including indexes: 201,480 KiB = **~197 MiB/year**; +20% for rollups/sync/batch tables = **~236 MiB/year**. D1 Free caps a database at 500 MB, so ~2 years of headroom. Account total on Free is 5 GB.
-- Raw archive at 1-3 KiB/event: 0.2-0.6 GB/year in R2 (Free: 10 GB-month).
+- The no-payment path stores only normalized events in D1; it has no separate raw archive.
 - Writes: 552 events x 3 rows (table + 2 secondary indexes; D1 counts index writes) = **1,656 rows written/day** vs Free limit 100,000/day (1.7%).
 - Reads: ~50 API/chat queries/day x ~100 rows each = **5,000 rows read/day** vs 5,000,000/day (0.1%), assuming indexed queries; a missing index turns a query into a table scan (201,480 rows read per scan), so index discipline is the real read budget.
 - Read:write ratio: ~3:1 by rows (5,000:1,656) but ~1:5 by request count when ingest is batched, since writes arrive in a few batches while reads are individual. Workload is write-bursty, read-light.
-- Workflows: Spotify every 30 min = 48 runs/day x ~4 steps = 192 steps/day vs Free 3,000/day. Queue: 1 message per ingest batch, not per event, so ~20 batches x 3 ops = 60 ops/day vs 10,000/day.
+- Workflows: Spotify every 30 min = 48 runs/day x ~4 steps = 192 steps/day vs Free 3,000/day.
 - Workers AI: Llama 3.3 70B costs 26,668 neurons/M input tokens and 204,805 neurons/M output tokens. A turn with 3,000 input and 400 output tokens = 80 + 82 = **~162 neurons**; the free 10,000 neurons/day allows ~61 such model calls/day, ~30 chat turns if each turn uses a tool call plus a narration call. Chat is the first free-tier ceiling you can hit.
 - Spotify polling: `recently-played` returns at most 50 items per call, so poll every 30 min is safe only while plays < 50 per 30 min; use 15 min if heavy listening.
 
@@ -214,20 +206,20 @@ Events stay the source of truth. Ingest marks the old and new day of any inserte
 
 - **Spotify Development Mode:** owner must have Premium; max 5 authorized users; quota modes restrict further. Extended quota is, per Spotify's docs, only for organizations meeting criteria including 250k MAU (verified 2026-11-09). So Spotify caps real multi-user scale at 5 people no matter the infrastructure.
 - **Hevy:** per the brief needs each user to hold Pro and an API key (**UNVERIFIED**: official API docs were not retrievable on 2026-11-09).
-- **Apple Health:** no server API; each user needs a phone-side bridge or Shortcut, and Shortcuts' access to HealthKit sample types is **UNVERIFIED**.
+- **Apple Health:** no server API; the owner confirmed the Shortcuts `Find Health Samples` action and the listed sample details. The current deployment stores only normalized events in D1; exact Shortcut serialization and end-to-end production delivery still require testing.
 - **Google Calendar:** read-only scope `calendar.events.readonly` is accepted by `events.list`; public apps using sensitive scopes need Google verification; quota 10,000 req/min/project and 600 req/min/user/project, with billing changes announced for later in 2026 (verify).
 
 ### 5. Caching, hot vs cold, retention
 
 - **Hot (D1):** recent normalized events (~12-24 months), sync state, rollups, batch ledger.
-- **Cold (R2):** raw payload archives and older monthly event snapshots (compacted, verified, then removed from D1); long-range rollups remain in D1.
+- **Cold storage:** not configured for the no-payment deployment; raw replay and archival are deferred.
 - **Raw retention:** keep long enough to re-normalize after a schema change (default 90 days, configurable), then expire via lifecycle rule. Delete-all purges everything.
 - **Caching:** only safe derived summaries, keyed by user + range + `computed_at`, short TTL. Never cache raw private events in shared caches.
 
 ### 6. Consistency tradeoffs
 
 - Strong: a committed event row is authoritative; idempotent upsert is serializable within D1.
-- Eventual (acceptable): ingest returns `202` before normalization; rollups lag by one recompute cycle; sync status is best-effort; export/delete are async jobs with visible state.
+- Eventual (acceptable): rollups lag by one recompute cycle; sync status is best-effort; export/delete are async jobs with visible state. Apple Health ingestion itself is synchronous.
 - Not acceptable: serving rollups without `computed_at`, or double-counting a re-delivered event.
 
 ### 7. Cost model
@@ -241,9 +233,8 @@ Free tier (Workers Free: 100k requests/day, 10 ms CPU/request, 50 subrequests/in
 | Provider down / 429 | HTTP 5xx/429, `consecutive_failures` rises | bounded exponential backoff with jitter, honour `Retry-After`; cursor not advanced | next run resumes from cursor; alert after N consecutive failures |
 | Token expired / revoked | 401 on call or refresh failure | one refresh attempt; else `status=reauth_required`, stop retrying | user re-connects; sync resumes from stored cursor |
 | Duplicate push | same `batch_id` or same `(user, source, external_id)` | ledger returns existing result; upsert is a no-op | none needed; row count unchanged |
-| Partial batch failure | per-event validation error or D1 error mid-batch | commit valid events, record failed items, ack per message, retry only failures | failed items to DLQ with batch id; replay after fix |
-| Schema change at source | normalizer validation failures spike | quarantine raw payload in R2, mark batch `dead`, do not drop | fix normalizer, bump `schema_ver`, replay from R2 |
-| Queue backlog | queue depth / oldest-message-age metrics | raise consumer concurrency, shed non-critical work, delay low-priority sources | drain before 24 h Free retention expires; reconciler re-enqueues `received` batches |
+| Partial batch failure | validation error or D1 batch error | validate all samples before write; D1 event upsert is atomic; client retries transient failures with the same `batchId` | upsert no-ops make a replay safe |
+| Schema change at source | Shortcut sample validation returns 422 | reject the whole request without partial writes | update the normalizer/Shortcut mapping and resend from Health |
 
 ## Security model
 
@@ -253,14 +244,13 @@ Free tier (Workers Free: 100k requests/day, 10 ms CPU/request, 50 subrequests/in
 - Never log payloads, tokens, prompts or provider error bodies. Structured logs carry ids, counts, durations, status codes only.
 - Secrets only in `.dev.vars` and Cloudflare secrets (`wrangler secret put`). `.dev.vars` is gitignored. Only synthetic data in the repo.
 - Input: body size caps, schema validation (reject unknown/oversize fields), timestamp sanity bounds.
-- Data rights: `POST /v1/export` and `DELETE /v1/data` planned from Layer 1 schema onward (every table carries `user_id`; R2 keys prefixed by user).
-- R2 bucket private; downloads via short-lived authenticated responses only.
+- Data rights: `POST /v1/export` and `DELETE /v1/data` planned from Layer 1 schema onward (every D1 table carries `user_id`). No raw health samples are retained in the current deployment.
 
 ### Threat model
 
 | Risk | Mitigation |
 |---|---|
-| Health data disclosure | auth on all routes, private R2, no payload logging, TLS |
+| Health data disclosure | auth on all routes, source-scoped ingest token, normalized minimal fields only, no payload logging, TLS |
 | Cross-user access (IDOR) when multi-user | server-derived `user_id` in one repository layer; tests for cross-tenant reads |
 | Leaked ingest token | hashed at rest, per-device, revocable, rate limited |
 | Leaked OAuth tokens | encrypted at rest, minimal scopes, never logged |
@@ -269,7 +259,7 @@ Free tier (Workers Free: 100k requests/day, 10 ms CPU/request, 50 subrequests/in
 | Prompt injection via imported text | tool output treated as data, minimal fields, no mutating tools without server-side approval |
 | LLM invents numbers | tools compute; prompt forbids unsourced numbers; tests assert tool calls and returned data |
 | Provider policy change / access revoked | mock connector keeps system working; see RISKS |
-| Incomplete deletion | delete-all job enumerates D1, R2 prefix, DO storage, queues, tokens and reports each |
+| Incomplete deletion | delete-all job enumerates D1, DO storage and tokens; include R2/Queues if those services are enabled later |
 
 ## Observability and operations
 
@@ -277,12 +267,12 @@ Free tier (Workers Free: 100k requests/day, 10 ms CPU/request, 50 subrequests/in
 - `GET /health` (authenticated): migration version, binding reachability.
 - `GET /v1/sync` doubles as the per-source status view.
 - Alerting: when `consecutive_failures >= N` (default 3) the Workflow marks `failing` and sends a notification (channel UNVERIFIED: choose email/webhook/push; start with a status flag surfaced in chat and a webhook).
-- Metrics worth watching: D1 rows read/written vs free caps, Queue depth and age, Workers AI neurons, cursor staleness.
+- Metrics worth watching: D1 rows read/written vs free caps, Workers AI neurons, cursor staleness.
 
 ## Test plan
 
 - **Unit:** normalizers vs synthetic fixtures; idempotent upsert; cursor encode/decode and seek pagination (ties, late inserts); backoff with seeded RNG; cursor-advance-after-commit logic.
-- **Integration (Workers test pool / Miniflare):** same batch posted twice => same row count; partial failure replays; Queue redelivery is harmless.
+- **Integration (Workers test pool / Miniflare):** same Apple Health `batchId` posted twice => same row count; a reused id with changed content is rejected; client retry after an ambiguous response is harmless.
 - **Load script:** generates N synthetic events at configurable volume and batch size, posts them, then asserts zero duplicate `(user, source, external_id)`, expected row count, and p95 latency under a stated budget.
 - **Chat agent (non-deterministic LLM):** do not assert prose. Assert (1) which tools were called and their arguments, (2) the structured tool results, (3) that every number in the final text appears in some tool result (a regex check), and (4) that mutating tools are never executed without an approval and server-side authorization. Use a stubbed model returning scripted tool calls for deterministic CI, plus an optional live smoke test.
 - **CI (GitHub Actions):** `typecheck`, `lint`, `test` on every push and pull request.
