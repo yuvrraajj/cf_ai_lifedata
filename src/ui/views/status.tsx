@@ -29,13 +29,20 @@ export function StatusView() {
       <Card title="Apple Health">
         <div className="mb-3 text-sm text-kumo-default">Last upload {relativeTime(data.appleHealth.lastUploadAt)}</div>
         <ul className="space-y-1 text-sm">
-          {data.health.map((m) => (
-            <li key={m.id} className="flex justify-between gap-2">
-              <span className="text-kumo-default">{m.label}</span>
-              <span className={m.lastSampleAt === null ? "text-kumo-inactive" : "text-kumo-default"}>{m.lastSampleAt === null ? "not sent yet" : `latest sample ${relativeTime(m.lastSampleAt)}`}</span>
-            </li>
-          ))}
+          {data.health
+            .filter((m) => m.lastSampleAt !== null)
+            .map((m) => (
+              <li key={m.id} className="flex justify-between gap-2">
+                <span className="text-kumo-default">{m.label}</span>
+                <span className="text-kumo-default">latest sample {relativeTime(m.lastSampleAt)}</span>
+              </li>
+            ))}
         </ul>
+        {data.health.some((m) => m.lastSampleAt === null) && (
+          <div className="mt-3">
+            <Note>Not sent yet: {data.health.filter((m) => m.lastSampleAt === null).map((m) => m.label).join(", ")}.</Note>
+          </div>
+        )}
       </Card>
     </div>
   );

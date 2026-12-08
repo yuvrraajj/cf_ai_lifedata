@@ -58,6 +58,12 @@ export async function handleOverview(db: D1Database, userId: string, now: number
   });
 }
 
+/** GET /v1/metrics: every registered Health metric and when it last received a sample. */
+export async function handleMetricList(db: D1Database, userId: string): Promise<Response> {
+  const metrics = await Promise.all(HEALTH_METRICS.map(async (m) => ({ ...describe(m), lastSampleAt: await lastHealthSampleAt(db, userId, m.id) })));
+  return json(200, { metrics });
+}
+
 /** GET /v1/metrics/daily?metric=&from=&to= with inclusive IST dates. */
 export async function handleDailyMetric(request: Request, db: D1Database, userId: string): Promise<Response> {
   const search = params(request, ["metric", "from", "to"]);

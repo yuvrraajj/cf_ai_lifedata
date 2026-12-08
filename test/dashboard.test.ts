@@ -128,6 +128,13 @@ describe("GET /v1/metrics/daily", () => {
 });
 
 describe("dashboard summaries", () => {
+  it("lists every metric with when it last received data", async () => {
+    const r = await body<{ metrics: { id: string; lastSampleAt: number | null }[] }>("/v1/metrics");
+    expect(r.metrics.find((m) => m.id === "step_count")?.lastSampleAt).toBe(Date.parse("2026-11-09T18:31:00Z"));
+    expect(r.metrics.find((m) => m.id === "workout")?.lastSampleAt).toBeNull();
+    expect(r.metrics).toHaveLength(8);
+  });
+
   it("overview reports today in IST, 7-day series, music and status", async () => {
     const r = await body<{
       today: string;

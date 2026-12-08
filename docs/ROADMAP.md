@@ -13,7 +13,7 @@ L0 -- L1 -- L2 ====[ CUT LINE: assignment complete ]==== L3 -- L4 -- (Calendar s
 ## Working agreement per layer
 
 1. Do the "design it on paper first" exercise and keep it as a photo or note under `docs/prompt-history/`.
-2. Write tests with the code. 3. Deploy at the end. 4. Add a row to [PROMPTS.md](PROMPTS.md).
+2. Write tests with the code. 3. Deploy at the end. 4. Add a row to [PROMPTS.md](../PROMPTS.md).
 
 ---
 

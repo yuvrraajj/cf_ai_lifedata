@@ -1,6 +1,6 @@
 import { useApi, type Overview } from "../api";
 import { Sparkline } from "../charts/charts";
-import { Card, ErrorState, Loading, Note } from "../components";
+import { Card, EmptyState, ErrorState, Loading, Note } from "../components";
 import { formatValue } from "../format";
 import { METRIC_COLORS } from "../palette";
 
@@ -12,10 +12,12 @@ export function OverviewView({ onOpenMetric }: { onOpenMetric: (id: string) => v
   if (error || !data) return <ErrorState error={error ?? "no_data"} onRetry={reload} />;
 
   const music = data.music.today;
+  const sent = data.health.filter((m) => m.lastSampleAt !== null);
   return (
     <div className="space-y-4">
+      {sent.length === 0 && <EmptyState>No Health data yet. Send a batch from your Shortcut to see it here.</EmptyState>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {data.health.map((m) => (
+        {sent.map((m) => (
           <button
             key={m.id}
             type="button"

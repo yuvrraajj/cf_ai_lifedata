@@ -33,4 +33,4 @@ Single-user personal life-data backend on Cloudflare (TypeScript). Read `docs/PL
 ## Working rules
 - Verify Cloudflare/provider APIs, config syntax, model IDs and limits against current official docs before using them. If you cannot verify, mark it **UNVERIFIED** and say what to check. Never invent APIs.
 - Spotify use conflicts with its current developer policy (see RISKS R1); it is an owner-accepted risk. Do not circumvent quotas or access controls; keep Spotify data purgeable by `source`.
-- Keep changes small and tied to the current roadmap layer. Add a row to `docs/PROMPTS.md` for significant sessions.
+- Keep changes small and tied to the current roadmap layer. Add a row to `PROMPTS.md` (repo root) for significant sessions.

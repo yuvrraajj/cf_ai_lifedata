@@ -5,7 +5,7 @@ Updated: 2026-12-06. Keep this file short; replace stale facts rather than appen
 ## Resume
 - Read this file, then `git status --short`; preserve the owner's uncommitted changes.
 - Follow `.github/copilot-instructions.md`. Read architecture docs only for architecture changes.
-- At session end update current work, verification and the next concrete step here; significant sessions also go in `docs/PROMPTS.md`.
+- At session end update current work, verification and the next concrete step here; significant sessions also go in `PROMPTS.md` (repo root; required for submission).
 - Never commit or push unless requested. Never read or print secrets or real health data into agent context.
 
 ## State
@@ -16,7 +16,7 @@ Updated: 2026-12-06. Keep this file short; replace stale facts rather than appen
 
 ## Dashboard (deployed 2026-12-06)
 - Frontend: `src/ui/shell.tsx` (token gate, `#tab/arg` hash tabs: overview, health, music, insights, status, chat), `src/ui/views/*`, custom SVG charts `src/ui/charts/` (pure helpers in `scale.ts`), `src/ui/api.ts` (`useApi`, Authorization header, 401 signs out). `src/app.tsx` is now only the lazily loaded chat (`ChatTab`). No chart library by choice.
-- APIs (owner token): `GET /v1/dashboard/overview`, `/v1/metrics/daily?metric=&from=&to=`, `/v1/music/summary?from=&to=`, `/v1/insights?from=&to=`. Dates are inclusive India-time `YYYY-MM-DD`, max 400 days; empty days are null. Code: `src/api/dashboard.ts`, `src/db/dashboard.ts`, `src/core/days.ts` (fixed +05:30), `src/core/insights.ts` (Pearson, min 7 days).
+- APIs (owner token): `GET /v1/dashboard/overview`, `/v1/metrics` (registry + `lastSampleAt`; UI hides metrics never sent; deployed 2026-12-08 as `9de91ce9`), `/v1/metrics/daily?metric=&from=&to=`, `/v1/music/summary?from=&to=`, `/v1/insights?from=&to=`. Dates are inclusive India-time `YYYY-MM-DD`, max 400 days; empty days are null. Code: `src/api/dashboard.ts`, `src/db/dashboard.ts`, `src/core/days.ts` (fixed +05:30), `src/core/insights.ts` (Pearson, min 7 days).
 - Metric registry `src/core/health-metrics.ts`: step_count, active_energy (kcal), walking_running_distance (m), heart_rate/resting_heart_rate (count/min, avg/min/max), body_mass (kg, latest), sleep_analysis (stage in `payload.category`, value null, counted on end day), workout (value = minutes from dates). Known metrics convert units and reject unknown units or missing values; unknown types still ingest generically. Shortcut labels/units/stage strings are UNVERIFIED.
 - 422 from Apple Health ingest now includes `index` and `reason` (never values).
 - Chat: `daily_metric` tool and all metric types in filters.
@@ -37,5 +37,6 @@ Updated: 2026-12-06. Keep this file short; replace stale facts rather than appen
 - User reports a two-item request works in a duplicate Shortcut: one Health sample plus one fixed synthetic Dictionary. This is user-reported, not independently checked. The original phone workaround sends one request per sample inside the repeat with a limit of 1.
 - Dynamic batching: user reports the constructed Dictionary (`samples` set to Repeat Results), text conversion and File-body request work after fixing Content-Type, and subsequently confirmed the batch works. User-reported, not independently checked. Next: verify replay and unattended/locked-phone operation; don't assume re-querying overlapping windows guarantees retries.
 - Next: owner runs the combined multi-metric Shortcut against production and reports `received` or `index`/`reason`; fix any unit/stage aliases it reveals; owner checks every tab (light/dark, 7/30/90 days). Verify replay and unattended/locked-phone Shortcut runs.
+- Submission (Cloudflare AI assignment): README rewritten with requirement mapping and run instructions; `PROMPTS.md` moved to repo root with prompts recovered from session history (secrets redacted). Remaining owner actions: rename GitHub repo with `cf_ai_` prefix (then `git remote set-url`), push, confirm CI. `docs/RISKS.md` is still missing (referenced by PLAN/ROADMAP).
 - Gates: `npm run check`, `npm run build`. Focused: `npm test -- test/dashboard.test.ts test/apple-health.test.ts test/apple-health-ingest.test.ts test/ui-helpers.test.ts test/tools.test.ts`.
 - Runtime pins: keep `@cloudflare/ai-chat` at 0.9.3 until upgraded with Agents; Workers AI stream-dedupe shim has an upstream-fix canary test.

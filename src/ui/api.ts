@@ -45,6 +45,10 @@ export interface DailyMetric {
   note: string;
 }
 
+export interface MetricList {
+  metrics: (MetricInfo & { lastSampleAt: number | null })[];
+}
+
 export interface MusicSummary {
   totals: { plays: number; estimatedHours: number };
   days: MusicDay[];

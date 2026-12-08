@@ -10,7 +10,7 @@ import {
   handleSpotifyStart,
   type ConnectEnv,
 } from "./connect.js";
-import { handleDailyMetric, handleInsights, handleMusicSummary, handleOverview } from "./dashboard.js";
+import { handleDailyMetric, handleInsights, handleMetricList, handleMusicSummary, handleOverview } from "./dashboard.js";
 import { handleListEvents } from "./events.js";
 import { handleHealth } from "./health.js";
 import { apiError } from "./http.js";
@@ -81,6 +81,9 @@ export async function handleApi(
     case "/v1/dashboard/overview":
       if (request.method !== "GET") return apiError(405, "method_not_allowed");
       return handleOverview(env.DB, userId, now);
+    case "/v1/metrics":
+      if (request.method !== "GET") return apiError(405, "method_not_allowed");
+      return handleMetricList(env.DB, userId);
     case "/v1/metrics/daily":
       if (request.method !== "GET") return apiError(405, "method_not_allowed");
       return handleDailyMetric(request, env.DB, userId);
